@@ -1,0 +1,44 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+
+    <UseWPF>true</UseWPF>
+    <!-- 仅用于系统托盘 (NotifyIcon)、屏幕截图 (Screen) 与图标 -->
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <AssemblyName>SmlApp</AssemblyName>
+    <RootNamespace>SmlApp</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\SmlApp.ico</ApplicationIcon>
+
+    <Version>1.0.0</Version>
+    <Product>教室一体机管家</Product>
+    <Company>SML</Company>
+    <Copyright>© 2026 SML</Copyright>
+
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CA1416;WFAC010</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    同时启用 WPF 与 WinForms 时，SDK 会全局引入 System.Windows.Forms / System.Drawing，
+    与 WPF 的 Application、Point、Color 等类型大面积冲突。这里收回默认全局引用，改为显式按需 using。
+  -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <!-- 窗口标题栏/任务栏图标（Window.Icon="Assets/SmlApp.ico"）与托盘图标共用 -->
+  <ItemGroup>
+    <Resource Include="Assets\SmlApp.ico" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,633 @@
+﻿<Window x:Class="SmlApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:SmlApp.ViewModels"
+        xmlns:views="clr-namespace:SmlApp.Views"
+        mc:Ignorable="d"
+        Title="教室一体机管家"
+        Icon="Assets/SmlApp.ico"
+        Width="1340" Height="860"
+        MinWidth="1100" MinHeight="700"
+        Background="#F6F7F8"
+        FontFamily="Microsoft YaHei UI"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResizeWithGrip">
+    <Window.Resources>
+        <views:BoolToVisibilityConverter x:Key="BoolToVisibility" />
+        <views:StringToVisibilityConverter x:Key="StringToVisibility" />
+
+        <SolidColorBrush x:Key="PrimaryBrush" Color="#07C160" />
+        <SolidColorBrush x:Key="PrimaryLightBrush" Color="#E9F8EF" />
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#191919" />
+        <SolidColorBrush x:Key="TextSecondaryBrush" Color="#6F7478" />
+        <SolidColorBrush x:Key="BorderBrush" Color="#ECEEEF" />
+        <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="SidebarBrush" Color="#202225" />
+
+        <Style x:Key="NavButtonStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="#BEC1C5" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Height" Value="48" />
+            <Setter Property="Width" Value="52" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#32363A" />
+                                <Setter Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#3B4045" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{StaticResource PrimaryBrush}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="16,9" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.76" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="OutlineButtonStyle" TargetType="Button" BasedOn="{StaticResource PrimaryButtonStyle}">
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#35393D" />
+            <Setter Property="BorderBrush" Value="#DDE1E4" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+
+        <Style x:Key="SectionTitleStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="BorderBrush" Value="#E1E4E7" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#191919" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="64" />
+            <ColumnDefinition Width="300" />
+            <ColumnDefinition Width="*" MinWidth="460" />
+        </Grid.ColumnDefinitions>
+
+        <!-- 窄边栏：品牌 / 页面导航 / 设备状态 -->
+        <Border Grid.Column="0" Background="{StaticResource SidebarBrush}">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="0,16,0,0" HorizontalAlignment="Center">
+                    <Border Width="38" Height="38" CornerRadius="11" Background="#07C160" Margin="0,0,0,22">
+                        <TextBlock Text="教" Foreground="White" FontSize="18" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <Button x:Name="NavChat" Style="{StaticResource NavButtonStyle}" Content="&#xE8BD;" ToolTip="消息" Click="NavChat_Click" />
+                    <Button x:Name="NavPolicy" Style="{StaticResource NavButtonStyle}" Content="&#xE7C1;" ToolTip="管控策略" Click="NavPolicy_Click" />
+                    <Button x:Name="NavRecords" Style="{StaticResource NavButtonStyle}" Content="&#xE9D9;" ToolTip="拦截记录" Click="NavRecords_Click" />
+                    <Button x:Name="NavSettings" Style="{StaticResource NavButtonStyle}" Content="&#xE713;" ToolTip="设置" Click="NavSettings_Click" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,18" HorizontalAlignment="Center">
+                    <Border Width="34" Height="34" CornerRadius="17" Background="#3D7EFF">
+                        <TextBlock Text="教" Foreground="White" FontSize="14" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+
+                <Border DockPanel.Dock="Bottom" Height="1" Background="#383B3F" Margin="14,0,14,12" />
+            </DockPanel>
+        </Border>
+
+        <!-- 会话 / 页面二级导航 -->
+        <Grid Grid.Column="1" Background="#F7F8F9">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="82" />
+                <RowDefinition Height="52" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="68" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Padding="18,16,16,10">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="34" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="教室管理" FontSize="19" FontWeight="SemiBold" Foreground="#191919" />
+                        <TextBlock Text="CLASSROOM  DESK" FontSize="9" Foreground="#9AA0A5" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="＋" FontSize="18" Foreground="#4B5156"
+                            Background="Transparent" BorderThickness="0" ToolTip="新建会话" />
+                </Grid>
+            </Border>
+
+            <Border Grid.Row="1" Padding="16,4,16,7">
+                <TextBox x:Name="SearchBox" Height="36" TextChanged="SearchBox_TextChanged"
+                         ToolTip="搜索会话或消息" />
+            </Border>
+
+            <ListBox x:Name="ConversationList" Grid.Row="2" ItemsSource="{Binding Chat.Conversations}"
+                     SelectedItem="{Binding Chat.SelectedConversation, Mode=TwoWay}"
+                     Background="Transparent" BorderThickness="0" Padding="0,2,0,8"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="8,2" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="8" Padding="9,10">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Root" Property="Background" Value="#E8ECEF" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Root" Property="Background" Value="#EDF0F2" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:Conversation}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="48" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Width="42" Height="42" CornerRadius="9" Background="{Binding AvatarBrush}"
+                                    VerticalAlignment="Top">
+                                <TextBlock Text="{Binding AvatarText}" Foreground="White" FontSize="16" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Margin="8,1,4,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="#202124" />
+                                <TextBlock Text="{Binding Preview}" FontSize="11" Foreground="#90969B"
+                                           Margin="0,5,0,0" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" VerticalAlignment="Top" HorizontalAlignment="Right">
+                                <TextBlock Text="{Binding TimeText}" FontSize="10" Foreground="#A5AAAE" HorizontalAlignment="Right" />
+                                <Border Background="#F0645A" CornerRadius="9" MinWidth="17" Height="17" Margin="0,7,0,0"
+                                        Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}">
+                                    <TextBlock Text="{Binding Unread}" FontSize="9" Foreground="White" FontWeight="SemiBold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="3,0" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <Border Grid.Row="3" Background="#F1F3F5" BorderBrush="#E7E9EB" BorderThickness="0,1,0,0" Padding="14,11">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="34" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="30" Height="30" CornerRadius="15" Background="#DBE9FF">
+                        <TextBlock Text="教" Foreground="#3275D8" FontSize="12" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="5,0,0,0">
+                        <TextBlock x:Name="DeviceNameText" Text="教室一体机" FontSize="12" FontWeight="SemiBold" Foreground="#33373A" />
+                        <TextBlock x:Name="DeviceClassText" Text="等待配置" FontSize="10" Foreground="#999FA4" Margin="0,3,0,0" />
+                    </StackPanel>
+                    <Ellipse x:Name="ConnectionDot" Grid.Column="2" Width="8" Height="8" Fill="#F0AD4E" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 主内容区 -->
+        <Grid Grid.Column="2" Background="#FFFFFF">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="56" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" BorderBrush="#ECEEEF" BorderThickness="0,0,0,1" Padding="23,0">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button x:Name="CallButton" Content="&#xE717;  呼叫" Style="{StaticResource OutlineButtonStyle}"
+                                Padding="12,7" Margin="0,0,8,0" Click="CallButton_Click" ToolTip="仅发送呼叫通知，不控制电脑" />
+                        <Button x:Name="LockButton" Content="&#xE72E;  锁屏" Style="{StaticResource OutlineButtonStyle}"
+                                Padding="12,7" Margin="0,0,8,0" Click="LockButton_Click" ToolTip="远程锁定此电脑" />
+                        <Button x:Name="MoreButton" Content="⋯" FontSize="18" Width="36" Height="34"
+                                Background="Transparent" BorderThickness="0" Foreground="#575D61"
+                                Click="MoreButton_Click" ToolTip="更多设备操作" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="HeaderTitle" Text="班主任" FontSize="15" FontWeight="SemiBold" Foreground="#202124" />
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <Ellipse x:Name="HeaderConnectionDot" Width="6" Height="6" Fill="#F0AD4E" VerticalAlignment="Center" />
+                            <TextBlock x:Name="HeaderStatus" Text="正在连接服务器" FontSize="10" Foreground="#92989D" Margin="5,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Grid Grid.Row="1">
+                <Grid x:Name="ChatPage">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="178" />
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer x:Name="MessagesScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" Background="#F7F8F9">
+                        <ItemsControl ItemsSource="{Binding Chat.SelectedConversation.Messages}" Margin="22,18,22,18">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:ChatMessage}">
+                                    <Grid Margin="0,7,0,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="42" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="42" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Grid.ColumnSpan="5" Text="{Binding Text}"
+                                                   HorizontalAlignment="Center" TextAlignment="Center" FontSize="10"
+                                                   Foreground="#A2A7AB" Margin="0,2"
+                                                   Visibility="{Binding IsSystem, Converter={StaticResource BoolToVisibility}}" />
+
+                                        <Border Grid.Column="0" Width="34" Height="34" CornerRadius="8" Background="#07C160"
+                                                HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Visibility="{Binding IsTeacher, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="師" Foreground="White" FontSize="13" FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <Border Grid.Column="1" Background="White" BorderBrush="#ECEEEF" BorderThickness="1"
+                                                CornerRadius="3,12,12,12" Padding="12,9" MaxWidth="520"
+                                                HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Visibility="{Binding IsTeacher, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" Foreground="#25282A" />
+                                        </Border>
+                                        <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="9" Foreground="#A6AAAE"
+                                                   VerticalAlignment="Center" Margin="7,0,0,0"
+                                                   Visibility="{Binding IsTeacher, Converter={StaticResource BoolToVisibility}}" />
+
+                                        <TextBlock Grid.Column="2" Text="{Binding TimeText}" FontSize="9" Foreground="#A6AAAE"
+                                                   VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,7,0"
+                                                   Visibility="{Binding IsMine, Converter={StaticResource BoolToVisibility}}" />
+                                        <Border Grid.Column="3" Background="#DDF5E5" BorderBrush="#D2EFDC" BorderThickness="1"
+                                                CornerRadius="12,3,12,12" Padding="12,9" MaxWidth="520"
+                                                HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                Visibility="{Binding IsMine, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="13" Foreground="#25282A" />
+                                        </Border>
+                                        <Border Grid.Column="4" Width="34" Height="34" CornerRadius="8" Background="#448AFF"
+                                                HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                Visibility="{Binding IsMine, Converter={StaticResource BoolToVisibility}}">
+                                            <TextBlock Text="我" Foreground="White" FontSize="13" FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="0,1,0,0">
+                        <Grid Margin="17,10,17,13">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="35" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="39" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="☺" FontSize="17" Foreground="#73797D" Background="Transparent" BorderThickness="0" Width="32" ToolTip="表情" />
+                                <Button Content="▧" FontSize="15" Foreground="#73797D" Background="Transparent" BorderThickness="0" Width="32" ToolTip="图片" />
+                                <Button Content="▤" FontSize="15" Foreground="#73797D" Background="Transparent" BorderThickness="0" Width="32" ToolTip="文件" />
+                            </StackPanel>
+                            <TextBox Grid.Row="1" Text="{Binding Chat.Draft, UpdateSourceTrigger=PropertyChanged}"
+                                     AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                     Background="Transparent" BorderThickness="0" Padding="5,4"
+                                     FontSize="13" MaxLength="2000"
+                                     KeyDown="Draft_KeyDown" ToolTip="输入留言，Ctrl+Enter 发送" />
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                                <TextBlock Text="Enter 发送 / Ctrl+Enter 换行" FontSize="10" Foreground="#A1A6AA"
+                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                <Button Content="发送" Command="{Binding Chat.SendCommand}"
+                                        Style="{StaticResource PrimaryButtonStyle}" MinWidth="78" Padding="14,8" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <ScrollViewer x:Name="PolicyPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="28,24,28,35">
+                        <TextBlock Text="设备管控" FontSize="22" FontWeight="SemiBold" Foreground="#191919" />
+                        <TextBlock Text="程序和网页策略将在本机执行；教师小程序的策略会通过服务器下发。"
+                                   FontSize="12" Foreground="#858B90" Margin="0,7,0,20" />
+
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,15">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <RadioButton x:Name="AppOffRadio" Content="关闭" GroupName="AppMode" Margin="0,0,10,0" Checked="AppMode_Changed" />
+                                        <RadioButton x:Name="AppBlacklistRadio" Content="黑名单" GroupName="AppMode" Margin="0,0,10,0" Checked="AppMode_Changed" />
+                                        <RadioButton x:Name="AppWhitelistRadio" Content="白名单" GroupName="AppMode" Checked="AppMode_Changed" />
+                                    </StackPanel>
+                                    <TextBlock Text="程序启动管控" Style="{StaticResource SectionTitleStyle}" />
+                                </DockPanel>
+                                <TextBlock Text="按进程名轮询；命中后会结束程序。此方式不是 Windows 内核级的启动前阻止。"
+                                           FontSize="11" Foreground="#8A9094" Margin="0,0,0,9" />
+                                <TextBox x:Name="AppRulesBox" Height="86" AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalContentAlignment="Top" Padding="10" ToolTip="每行一条进程名，支持 *.exe 通配符" />
+                                <TextBlock Text="提示：白名单模式可能误拦教师未列出的应用；系统进程会自动保护。" FontSize="10" Foreground="#D3913A" Margin="0,9,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,15">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <RadioButton x:Name="WebOffRadio" Content="关闭" GroupName="WebMode" Margin="0,0,10,0" Checked="WebMode_Changed" />
+                                        <RadioButton x:Name="WebBlacklistRadio" Content="黑名单" GroupName="WebMode" Margin="0,0,10,0" Checked="WebMode_Changed" />
+                                        <RadioButton x:Name="WebWhitelistRadio" Content="白名单" GroupName="WebMode" Checked="WebMode_Changed" />
+                                    </StackPanel>
+                                    <TextBlock Text="域名 / IP 管控" Style="{StaticResource SectionTitleStyle}" />
+                                </DockPanel>
+                                <TextBlock Text="同一套规则同时作用于 HTTP 显式代理与 TUN 代理；HTTPS 内容不做解密。"
+                                           FontSize="11" Foreground="#8A9094" Margin="0,0,0,9" />
+                                <TextBlock Text="域名规则（支持 *.example.com）" FontSize="11" Foreground="#5F666B" Margin="0,0,0,5" />
+                                <TextBox x:Name="WebRulesBox" Height="78" AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalContentAlignment="Top" Padding="10" ToolTip="每行一个域名，支持 *.example.com" />
+                                <TextBlock Text="IP / CIDR 规则（仅 TUN 代理模式生效）" FontSize="11" Foreground="#5F666B" Margin="0,10,0,5" />
+                                <TextBox x:Name="IpRulesBox" Height="58" AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalContentAlignment="Top" Padding="10" ToolTip="每行一个 IP 或网段，例如 203.0.113.7 或 198.51.100.0/24" />
+                                <CheckBox x:Name="SystemProxyCheckBox" Content="接管本机系统代理（需要明确确认；会影响本机网页网络设置）"
+                                          Margin="0,12,0,0" Checked="SystemProxyCheckBox_Changed" Unchecked="SystemProxyCheckBox_Changed" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- TUN 虚拟网卡代理 -->
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,14">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <TextBlock Text="默认关闭" FontSize="10" Foreground="#A2A7AB" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <CheckBox x:Name="TunEnabledCheckBox" Content="启用 TUN 代理"
+                                                  Checked="TunEnabledCheckBox_Changed" Unchecked="TunEnabledCheckBox_Changed" />
+                                    </StackPanel>
+                                    <TextBlock Text="TUN 虚拟网卡代理（Clash 内核）" Style="{StaticResource SectionTitleStyle}" />
+                                </DockPanel>
+                                <TextBlock Text="由 mihomo 内核创建虚拟网卡，接管整机 TCP/UDP/DNS 流量，按上方域名与 IP 规则放行或拒绝。"
+                                           FontSize="11" Foreground="#687079" TextWrapping="Wrap" />
+                                <TextBlock Text="内核不在程序内，需把 mihomo.exe 与 wintun.dll 放入程序目录 core/。内核异常退出可能导致短时断网。"
+                                           FontSize="11" Foreground="#A16B2D" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                <TextBlock x:Name="KernelStatusText" Text="未检测内核" FontSize="11" Foreground="#7E858A"
+                                           Margin="0,11,0,0" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="StartTunButton" Content="启动 TUN" Style="{StaticResource PrimaryButtonStyle}"
+                                            Click="StartTun_Click" />
+                                    <Button x:Name="StopTunButton" Content="停止内核" Style="{StaticResource OutlineButtonStyle}"
+                                            Margin="8,0,0,0" Click="StopTun_Click" IsEnabled="False" />
+                                    <Button x:Name="AnalyzeNowButton" Content="立即分析连接" Style="{StaticResource OutlineButtonStyle}"
+                                            Margin="8,0,0,0" Click="AnalyzeNow_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- AI 域名判定 -->
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <TextBlock Text="本地调用" FontSize="10" Foreground="#A2A7AB" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <CheckBox x:Name="AiEnabledCheckBox" Content="启用 AI 判定" />
+                                    </StackPanel>
+                                    <TextBlock Text="AI 域名判定" Style="{StaticResource SectionTitleStyle}" />
+                                </DockPanel>
+                                <TextBlock Text="API Key 只在本机配置文件中保存和使用；服务器策略下发无法修改它。按「测试判定」才会发起实际 API 请求并消耗额度。"
+                                           FontSize="11" Foreground="#A16B2D" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="96" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="42" />
+                                        <RowDefinition Height="42" />
+                                        <RowDefinition Height="42" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="接口地址" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBox x:Name="AiBaseUrlBox" Grid.Column="1" Margin="0,3" />
+                                    <TextBlock Grid.Row="1" Text="API Key" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <PasswordBox x:Name="AiApiKeyBox" Grid.Row="1" Grid.Column="1" Margin="0,3"
+                                                 Padding="10,8" BorderBrush="#E1E4E7" BorderThickness="1" Background="#FFFFFF" />
+                                    <TextBlock Grid.Row="2" Text="模型" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBox x:Name="AiModelBox" Grid.Row="2" Grid.Column="1" Margin="0,3" />
+                                </Grid>
+                                <CheckBox x:Name="AiEnforceCheckBox" Content="AI 判定为应拦截时真正拦截（关闭则只记录，由教师在小程序查看）"
+                                          Margin="0,10,0,0" FontSize="12" Foreground="#4A5055" />
+                                <CheckBox x:Name="AiReadPageCheckBox" Content="读取网页正文后再判定（只抓公开页面，最多 1 MiB，不登录、不执行脚本）"
+                                          Margin="0,8,0,0" FontSize="12" Foreground="#4A5055" />
+                                <TextBlock Text="网页内容会发送给上面配置的 AI 服务用于分类。若关闭此开关，只按域名判断。"
+                                           FontSize="10" Foreground="#A16B2D" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="TestAiButton" Content="测试判定" Style="{StaticResource OutlineButtonStyle}"
+                                            Click="TestAi_Click" />
+                                    <Button x:Name="ClearAiCacheButton" Content="清空缓存" Style="{StaticResource OutlineButtonStyle}"
+                                            Margin="8,0,0,0" Click="ClearAiCache_Click" />
+                                    <TextBlock x:Name="AiStatusText" Text="缓存 0 条" FontSize="11" Foreground="#899095"
+                                               VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,14">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <TextBlock Text="默认关闭" FontSize="10" Foreground="#A2A7AB" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <CheckBox x:Name="VirtualAdapterCheckBox" Content="启用 Wintun DNS 过滤"
+                                                  Checked="VirtualAdapterCheckBox_Changed" Unchecked="VirtualAdapterCheckBox_Changed" />
+                                    </StackPanel>
+                                    <TextBlock Text="虚拟网卡 DNS 过滤（轻量备用）" Style="{StaticResource SectionTitleStyle}" />
+                                </DockPanel>
+                                <TextBlock Text="与上方 TUN 代理互斥：两者都会占用虚拟网卡与 DNS，请勿同时启动。仅在无法部署内核时使用本模式。"
+                                           FontSize="11" Foreground="#C0504D" TextWrapping="Wrap" Margin="0,0,0,7" />
+                                <TextBlock Text="只用 Wintun 建立本地 DNS 过滤器；不添加默认路由、不转发全网流量、不解密 HTTPS。"
+                                           FontSize="11" Foreground="#687079" TextWrapping="Wrap" />
+                                <TextBlock Text="仅过滤经本机 DNS 的域名查询。DoH/DoT、硬编码 IP、非 DNS 流量不在此范围。系统 DNS 接管默认关闭。"
+                                           FontSize="11" Foreground="#A16B2D" TextWrapping="Wrap" Margin="0,6,0,0" />
+                                <CheckBox x:Name="TakeOverDnsCheckBox" Content="把选中物理网卡 DNS 指向虚拟网卡（断网风险：修改前备份，停止时恢复）"
+                                          Margin="0,11,0,0" Checked="TakeOverDnsCheckBox_Changed" Unchecked="TakeOverDnsCheckBox_Changed" />
+                                <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
+                                    <Button x:Name="StartVirtualAdapterButton" Content="启动过滤" Style="{StaticResource PrimaryButtonStyle}"
+                                            Click="StartVirtualAdapter_Click" />
+                                    <Button x:Name="StopVirtualAdapterButton" Content="停止并还原 DNS" Style="{StaticResource OutlineButtonStyle}"
+                                            Margin="8,0,0,0" Click="StopVirtualAdapter_Click" IsEnabled="False" />
+                                    <TextBlock x:Name="VirtualAdapterStatusText" Text="未启动" FontSize="11" Foreground="#899095"
+                                               VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <TextBlock x:Name="OtpStatusText" Text="一次性密码：无可用（请教师在教师端生成，联网后自动同步）"
+                                       FontSize="11" Foreground="#899095" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <Button Content="恢复默认" Style="{StaticResource OutlineButtonStyle}" Margin="0,0,8,0" Click="ResetPolicy_Click" />
+                            <Button Content="保存并应用" Style="{StaticResource PrimaryButtonStyle}" Click="SavePolicy_Click" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Grid x:Name="RecordsPage" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="72" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Grid.Row="0" Margin="26,16">
+                        <Button DockPanel.Dock="Right" Content="清空记录" Style="{StaticResource OutlineButtonStyle}" Click="ClearRecords_Click" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="拦截记录" FontSize="20" FontWeight="SemiBold" Foreground="#191919" />
+                            <TextBlock x:Name="RecordCountText" Text="0 条记录" FontSize="11" Foreground="#8B9195" Margin="0,5,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                    <DataGrid x:Name="RecordsGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"
+                              CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                              BorderThickness="0" Background="White" RowHeight="42" ColumnHeaderHeight="38"
+                              HorizontalGridLinesBrush="#EEF0F1" AlternatingRowBackground="#FAFBFC" Margin="16,0,16,18">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="时间" Binding="{Binding At, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="160" />
+                            <DataGridTextColumn Header="类型" Binding="{Binding Kind}" Width="90" />
+                            <DataGridTextColumn Header="目标" Binding="{Binding Target}" Width="220" />
+                            <DataGridTextColumn Header="原因" Binding="{Binding Reason}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+
+                <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="28,24,28,35">
+                        <TextBlock Text="设备设置" FontSize="22" FontWeight="SemiBold" Foreground="#191919" />
+                        <TextBlock Text="配置服务器、小程序配对与本地运行方式。所有运行数据保存在程序目录 data/。"
+                                   FontSize="12" Foreground="#858B90" Margin="0,7,0,20" />
+
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="教室设备" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,15" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="44" />
+                                        <RowDefinition Height="44" />
+                                        <RowDefinition Height="44" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="设备名称" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBox x:Name="DeviceNameBox" Grid.Column="1" Margin="0,4" />
+                                    <TextBlock Grid.Row="1" Text="教室 / 班级" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBox x:Name="ClassroomBox" Grid.Row="1" Grid.Column="1" Margin="0,4" />
+                                    <TextBlock Grid.Row="2" Text="本地 HTTP 代理端口" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBox x:Name="ProxyPortBox" Grid.Row="2" Grid.Column="1" Margin="0,4" />
+                                </Grid>
+                                <CheckBox x:Name="StartupCheckBox" Content="开机自动启动（所有用户，登录后运行）" Margin="0,12,0,0" FontSize="12" Foreground="#4A5055" />
+                                <CheckBox x:Name="RequireOtpOnExitCheckBox"
+                                          Content="退出程序需要教师授权（一次性密码或在线批准；关闭此项需授权）"
+                                          Margin="0,10,0,0" FontSize="12" Foreground="#4A5055" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="服务器连接" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+                                <TextBlock Text="生产环境使用 wss:// 加密连接。令牌保存在本机配置文件，请勿分享。"
+                                           FontSize="11" Foreground="#90969B" Margin="0,0,0,11" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="120" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="44" />
+                                        <RowDefinition Height="44" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="WebSocket 地址" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBox x:Name="ServerUrlBox" Grid.Column="1" Margin="0,4" />
+                                    <TextBlock Grid.Row="1" Text="设备接入令牌" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <PasswordBox x:Name="TokenBox" Grid.Row="1" Grid.Column="1" Margin="0,4" Padding="10,8" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                                    <Button Content="保存设置" Style="{StaticResource OutlineButtonStyle}" Margin="0,0,8,0" Click="SaveSettings_Click" />
+                                    <Button x:Name="ConnectButton" Content="连接服务器" Style="{StaticResource PrimaryButtonStyle}" Click="ConnectButton_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20">
+                            <StackPanel>
+                                <TextBlock Text="诊断信息" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10" />
+                                <TextBlock x:Name="DataPathText" Text="数据目录：" FontSize="11" Foreground="#72787D" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AppGuardStatusText" Text="程序管控：未启动" FontSize="11" Foreground="#72787D" Margin="0,8,0,0" />
+                                <TextBlock x:Name="ProxyStatusText" Text="网页代理：未启动" FontSize="11" Foreground="#72787D" Margin="0,5,0,0" />
+                                <TextBlock Text="程序不监听远程桌面、不采集键盘输入；截图仅响应服务器授权指令。"
+                                           FontSize="10" Foreground="#9A9FA3" Margin="0,13,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

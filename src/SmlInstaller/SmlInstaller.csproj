@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <AssemblyName>SmlApp-Setup</AssemblyName>
+    <RootNamespace>SmlInstaller</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\SmlApp\Assets\SmlApp.ico</ApplicationIcon>
+
+    <Version>1.0.0</Version>
+    <Product>教室一体机管家 安装程序</Product>
+    <Company>SML</Company>
+    <Copyright>© 2026 SML</Copyright>
+
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <NoWarn>$(NoWarn);CA1416;WFAC010</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    程序文件由 tools/build-installer.ps1 先 publish 再压缩成 payload.zip，
+    通过 -p:PayloadZip=<路径> 传入并嵌入本 exe。
+    直接 dotnet build 时不带该参数，生成的安装器会提示缺少 payload（便于单独调试界面）。
+  -->
+  <ItemGroup Condition="'$(PayloadZip)' != '' And Exists('$(PayloadZip)')">
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="payload.zip" />
+  </ItemGroup>
+
+</Project>

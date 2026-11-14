@@ -1,0 +1,18 @@
+# 构建产物
+build/
+dist/
+bin/
+obj/
+
+# 内核二进制（体积大，按 core/README.txt 自行放置）
+core/*.exe
+core/*.dll
+
+# 运行时数据（含令牌、日志、代理快照，绝不提交）
+data/
+
+# 用户与 IDE
+*.user
+*.suo
+.vs/
+.idea/

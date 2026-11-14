@@ -1,0 +1,338 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security;
+using System.Text;
+using System.Text.Json;
+using SmlApp.Models;
+
+namespace SmlApp.Services;
+
+public sealed class ConnectionStateChangedEventArgs : EventArgs
+{
+    public string State { get; init; } = string.Empty;
+    public string Detail { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// WebSocket 长连接服务：自动重连、带令牌握手、心跳和消息派发。
+/// 生产环境必须使用 wss://，ws:// 仅用于隔离的开发联调。
+/// </summary>
+public sealed class WebSocketClientService : IAsyncDisposable
+{
+    private const int MaxMessageBytes = 4 * 1024 * 1024;
+    private readonly SettingsStore _settings;
+    private readonly LogService _log = LogService.Default;
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private CancellationTokenSource? _cts;
+    private Task? _runTask;
+    private ClientWebSocket? _socket;
+    private DateTimeOffset _startedAt;
+    private int _connected;
+
+    public bool IsConnected => Volatile.Read(ref _connected) == 1;
+
+    public event EventHandler<ConnectionStateChangedEventArgs>? StateChanged;
+    public event EventHandler<Envelope>? MessageReceived;
+
+    /// <summary>运行时注入服务状态，供心跳上报。</summary>
+    public Func<HeartbeatStatus>? StatusProvider { get; set; }
+
+    /// <summary>
+    /// 连接建立并发送 hello 之后调用（每次重连成功都会调用一次）。
+    /// 用于同步一次性密码等收尾动作；异常只记录日志，不影响消息循环。
+    /// </summary>
+    public Func<CancellationToken, Task>? AfterHelloHook { get; set; }
+
+    public WebSocketClientService(SettingsStore settings) => _settings = settings;
+
+    public void Start()
+    {
+        if (_runTask is { IsCompleted: false }) return;
+
+        if (!_settings.Settings.HasServerConfig)
+        {
+            SetState("未配置", "填入服务器地址和设备令牌后，可连接服务器与教师小程序。");
+            return;
+        }
+
+        _cts = new CancellationTokenSource();
+        _startedAt = DateTimeOffset.UtcNow;
+        _runTask = Task.Run(() => RunAsync(_cts.Token));
+    }
+
+    public async Task StopAsync(string reason = "手动断开")
+    {
+        if (_cts is null) return;
+        await _cts.CancelAsync();
+
+        var socket = _socket;
+        if (socket is { State: WebSocketState.Open or WebSocketState.CloseReceived })
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, timeout.Token);
+            }
+            catch { }
+        }
+
+        try
+        {
+            if (_runTask is not null) await _runTask;
+        }
+        catch (OperationCanceledException) { }
+
+        _socket?.Dispose();
+        _socket = null;
+        _cts.Dispose();
+        _cts = null;
+        Volatile.Write(ref _connected, 0);
+        SetState("已断开", reason);
+    }
+
+    public async Task SendAsync(Envelope message, CancellationToken cancellationToken = default)
+    {
+        var socket = _socket;
+        if (socket is null || socket.State != WebSocketState.Open)
+            throw new InvalidOperationException("服务器连接尚未建立");
+
+        var bytes = Encoding.UTF8.GetBytes(Json.Serialize(message));
+        if (bytes.Length > MaxMessageBytes)
+            throw new InvalidOperationException("消息超过 4 MiB 限制，请通过后端附件传输通道发送大文件");
+
+        await _sendLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (socket.State != WebSocketState.Open)
+                throw new InvalidOperationException("服务器连接已断开");
+            await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    private async Task RunAsync(CancellationToken token)
+    {
+        var attempt = 0;
+        while (!token.IsCancellationRequested)
+        {
+            ClientWebSocket? socket = null;
+            try
+            {
+                var settings = _settings.Settings;
+                var uri = new Uri(settings.ServerUrl, UriKind.Absolute);
+                if (uri.Scheme is not "ws" and not "wss")
+                    throw new UriFormatException("服务器地址必须以 ws:// 或 wss:// 开头");
+                if (uri.Scheme == "ws" && !IsLoopbackHost(uri.Host))
+                    _log.Warn("connection", "当前服务器地址使用未加密 ws://；生产环境请使用 wss://，避免令牌和控制指令在网络中明文传输");
+
+                socket = new ClientWebSocket();
+                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(Math.Clamp(settings.HeartbeatSeconds, 5, 300));
+                socket.Options.SetRequestHeader("Authorization", "Bearer " + settings.Token);
+                socket.Options.SetRequestHeader("X-Device-Id", settings.DeviceId);
+                socket.Options.SetRequestHeader("X-Client-Version", GetVersion());
+
+                _socket = socket;
+                SetState("连接中", uri.Host);
+
+                using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                connectTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                await socket.ConnectAsync(uri, connectTimeout.Token);
+
+                Volatile.Write(ref _connected, 1);
+                attempt = 0;
+                SetState("已连接", uri.Host);
+                _log.Info("connection", "WebSocket 已连接: " + uri);
+
+                await SendHelloAsync(token);
+
+                if (AfterHelloHook is not null)
+                {
+                    try
+                    {
+                        await AfterHelloHook(token);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn("connection", "连接后同步动作失败: " + ex.Message);
+                    }
+                }
+
+                await ReceiveLoopAsync(socket, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn("connection", "连接中断: " + ex.Message);
+            }
+            finally
+            {
+                Volatile.Write(ref _connected, 0);
+                if (socket is not null)
+                {
+                    try
+                    {
+                        if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "reconnect", CancellationToken.None);
+                    }
+                    catch { }
+                    socket.Dispose();
+                }
+                if (ReferenceEquals(_socket, socket)) _socket = null;
+            }
+
+            if (token.IsCancellationRequested) break;
+
+            attempt++;
+            var delay = TimeSpan.FromSeconds(Math.Min(60, Math.Pow(2, Math.Min(attempt, 6))));
+            SetState("重连等待", $"{(int)delay.TotalSeconds} 秒后重试（第 {attempt} 次）");
+            try
+            {
+                await Task.Delay(delay, token);
+            }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private async Task ReceiveLoopAsync(ClientWebSocket socket, CancellationToken token)
+    {
+        var buffer = new byte[16 * 1024];
+        using var message = new MemoryStream();
+        var nextHeartbeat = DateTimeOffset.UtcNow.AddSeconds(_settings.Settings.HeartbeatSeconds);
+
+        while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
+        {
+            using var receiveTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var untilHeartbeat = nextHeartbeat - DateTimeOffset.UtcNow;
+            receiveTimeout.CancelAfter(untilHeartbeat > TimeSpan.Zero ? untilHeartbeat : TimeSpan.FromMilliseconds(1));
+
+            WebSocketReceiveResult result;
+            try
+            {
+                result = await socket.ReceiveAsync(buffer, receiveTimeout.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                await SendHeartbeatAsync(token);
+                nextHeartbeat = DateTimeOffset.UtcNow.AddSeconds(_settings.Settings.HeartbeatSeconds);
+                continue;
+            }
+
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                _log.Warn("connection", $"服务器关闭连接: {socket.CloseStatus} {socket.CloseStatusDescription}");
+                break;
+            }
+
+            if (result.MessageType != WebSocketMessageType.Text)
+                throw new InvalidDataException("只支持文本 JSON 消息");
+
+            if (message.Length + result.Count > MaxMessageBytes)
+                throw new InvalidDataException("服务器消息超过 4 MiB 上限");
+
+            message.Write(buffer, 0, result.Count);
+            if (!result.EndOfMessage) continue;
+
+            var json = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
+            message.SetLength(0);
+
+            try
+            {
+                var envelope = Envelope.Parse(json);
+                MessageReceived?.Invoke(this, envelope);
+            }
+            catch (JsonException ex)
+            {
+                _log.Warn("connection", "忽略格式错误的服务器消息: " + ex.Message);
+            }
+
+            nextHeartbeat = DateTimeOffset.UtcNow.AddSeconds(_settings.Settings.HeartbeatSeconds);
+        }
+    }
+
+    private Task SendHelloAsync(CancellationToken token)
+    {
+        var hello = new HelloPayload
+        {
+            DeviceId = _settings.Settings.DeviceId,
+            DeviceName = _settings.Settings.DeviceName,
+            Classroom = _settings.Settings.Classroom,
+            AppVersion = GetVersion(),
+            OsVersion = Environment.OSVersion.VersionString,
+            UserName = Environment.UserName,
+            Ip = GetLocalAddress(),
+            Mac = GetMacAddress(),
+        };
+        return SendAsync(Envelope.Create(UpstreamTypes.Hello, hello), token);
+    }
+
+    private Task SendHeartbeatAsync(CancellationToken token)
+    {
+        var status = StatusProvider?.Invoke();
+        var payload = new HeartbeatPayload
+        {
+            UptimeSeconds = status?.UptimeSeconds ?? (int)Math.Max(0, (DateTimeOffset.UtcNow - _startedAt).TotalSeconds),
+            ProxyRunning = status?.ProxyRunning ?? false,
+            AppGuardRunning = status?.AppGuardRunning ?? false,
+            TunRunning = status?.TunRunning ?? false,
+            ActiveWindow = null,
+        };
+        return SendAsync(Envelope.Create(UpstreamTypes.Heartbeat, payload), token);
+    }
+
+    private static string GetVersion() =>
+        typeof(WebSocketClientService).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+
+    private static bool IsLoopbackHost(string host)
+        => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip);
+
+    private static string GetLocalAddress()
+    {
+        try
+        {
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up)
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Select(a => a.Address)
+                .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))?.ToString() ?? string.Empty;
+        }
+        catch { return string.Empty; }
+    }
+
+    private static string GetMacAddress()
+    {
+        try
+        {
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                .Select(n => n.GetPhysicalAddress().ToString())
+                .FirstOrDefault(s => s.Length > 0) ?? string.Empty;
+        }
+        catch { return string.Empty; }
+    }
+
+    private void SetState(string state, string detail)
+    {
+        try { StateChanged?.Invoke(this, new ConnectionStateChangedEventArgs { State = state, Detail = detail }); }
+        catch { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync("程序退出");
+        _sendLock.Dispose();
+    }
+}
+
+/// <summary>简易窗口信息辅助，不调用也不记录按键内容。</summary>
+internal static class ProcessInfo
+{
+    public static string? TryGetActiveWindow() => null; // 后续可选实现：只返回窗口标题，不采集键盘/屏幕内容。
+}

@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    统一把构建中间产物与输出留在仓库所在磁盘（D 盘），避免工程意外写入系统盘。
+    项目本身已在 D:\smlapp 下，这里只是显式固定，防止以后加了子项目跑偏。
+  -->
+  <PropertyGroup>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))</RepoRoot>
+    <BaseOutputPath>$(RepoRoot)build\bin\$(MSBuildProjectName)\</BaseOutputPath>
+    <!-- NuGet.Config 固定 RestorePackagesPath；中间产物保留在各项目目录的 obj 下（仍位于 D 盘）。 -->
+  </PropertyGroup>
+
+</Project>
