@@ -18,7 +18,7 @@ public sealed class ClientSettings
     // ---- 服务器 ----
     /// <summary>生产环境必须用 wss://；此处为部署域名，客户端不会在保存前主动测试连通性。</summary>
     [JsonPropertyName("serverUrl")]
-    public string ServerUrl { get; set; } = "wss://smlapp.lucaslu1212.cc/ws/agent";
+    public string ServerUrl { get; set; } = "wss://www.jusgame.top/smlws";
 
     /// <summary>接入令牌，由服务器分配。为空时不会建立连接。</summary>
     [JsonPropertyName("token")]
