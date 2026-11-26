@@ -66,8 +66,15 @@ public sealed class ClientSettings
     public bool MinimizeToTray { get; set; } = false;
 
     /// <summary>
+    /// 设备是否已在服务器完成绑定（首次 WebSocket 鉴权成功即视为绑定）。
+    /// 未绑定的设备退出不受限制：令牌填错、服务器不可达时仍能正常关掉程序。
+    /// </summary>
+    [JsonPropertyName("bound")]
+    public bool Bound { get; set; } = false;
+
+    /// <summary>
     /// 退出程序需要教师授权（一次性密码或在线批准），防止学生用关掉程序的方式绕开管控。
-    /// 默认开启；仅对已配置服务器（HasServerConfig）的设备生效，未绑定的设备不拦截。
+    /// 默认开启；仅对「已绑定」的设备生效：只填了地址/令牌但从未连接成功时，退出不拦截。
     /// 关闭此开关需一次性密码（防学生在设置页自行关掉）。
     /// </summary>
     [JsonPropertyName("requireOtpOnExit")]
@@ -94,9 +101,9 @@ public sealed class ClientSettings
     public bool HasServerConfig =>
         !string.IsNullOrWhiteSpace(ServerUrl) && !string.IsNullOrWhiteSpace(Token);
 
-    /// <summary>退出保护当前是否实际生效：开关打开且设备已配置服务器（未绑定设备不拦截）。</summary>
+    /// <summary>退出保护当前是否实际生效：开关打开、已配置服务器，且设备已完成首次绑定。</summary>
     [JsonIgnore]
-    public bool ExitProtectionEnabled => RequireOtpOnExit && HasServerConfig;
+    public bool ExitProtectionEnabled => RequireOtpOnExit && HasServerConfig && Bound;
 
     public void EnsureDefaults()
     {
@@ -169,8 +176,9 @@ public sealed class BlockRecord
 /// <summary>config.json 的磁盘包装，便于后续加版本迁移。</summary>
 public sealed class ConfigFile
 {
+    // v2：新增 bound（设备是否已绑定）字段
     [JsonPropertyName("schema")]
-    public int Schema { get; set; } = 1;
+    public int Schema { get; set; } = 2;
 
     [JsonPropertyName("settings")]
     public ClientSettings Settings { get; set; } = new();

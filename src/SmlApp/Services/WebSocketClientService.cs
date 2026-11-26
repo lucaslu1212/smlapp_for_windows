@@ -137,7 +137,7 @@ public sealed class WebSocketClientService : IAsyncDisposable
                 socket.Options.SetRequestHeader("X-Client-Version", GetVersion());
 
                 _socket = socket;
-                SetState("连接中", uri.Host);
+                SetState("连接中", "");
 
                 using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                 connectTimeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -145,8 +145,17 @@ public sealed class WebSocketClientService : IAsyncDisposable
 
                 Volatile.Write(ref _connected, 1);
                 attempt = 0;
-                SetState("已连接", uri.Host);
+                SetState("已连接", "");
                 _log.Info("connection", "WebSocket 已连接: " + uri);
+
+                // 鉴权通过即表示服务端已完成绑定（未绑定设备不接受连接）。
+                // 绑定标记落盘后，退出保护才生效；在此之前允许免授权退出。
+                if (!settings.Bound)
+                {
+                    settings.Bound = true;
+                    _settings.Save(silent: true);
+                    _log.Info("connection", "设备已绑定，退出保护开始生效");
+                }
 
                 await SendHelloAsync(token);
 

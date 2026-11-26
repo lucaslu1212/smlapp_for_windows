@@ -183,9 +183,11 @@ public partial class MainWindow : Window
             DeviceClassText.Text = string.IsNullOrWhiteSpace(settings.Classroom) ? "尚未配置教室" : settings.Classroom;
             StartupCheckBox.IsChecked = StartupService.IsEnabled;
             RequireOtpOnExitCheckBox.IsChecked = settings.RequireOtpOnExit;
-            RequireOtpOnExitCheckBox.ToolTip = settings.HasServerConfig
-                ? "开启后退出程序需要一次性密码或教师在线批准"
-                : "尚未配置服务器地址与令牌，保护暂不生效；配置后自动启用";
+            RequireOtpOnExitCheckBox.ToolTip = !settings.HasServerConfig
+                ? "尚未配置服务器地址与设备码，保护暂不生效"
+                : settings.Bound
+                    ? "已绑定：退出需要一次性密码或教师在线批准"
+                    : "尚未绑定：退出暂不需要授权，首次连接成功后自动生效";
         }
         finally
         {
@@ -517,6 +519,14 @@ public partial class MainWindow : Window
         settings.DeviceName = string.IsNullOrWhiteSpace(DeviceNameBox.Text) ? Environment.MachineName : DeviceNameBox.Text.Trim();
         settings.Classroom = ClassroomBox.Text.Trim();
         settings.ProxyPort = port;
+
+        // 换了服务器地址或令牌，绑定关系随之失效：重新连上之前退出不再要求授权。
+        var serverConfigChanged =
+            !newUrl.Equals(settings.ServerUrl, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(TokenBox.Password, settings.Token, StringComparison.Ordinal);
+        if (serverConfigChanged)
+            settings.Bound = false;
+
         settings.ServerUrl = newUrl;
         settings.Token = TokenBox.Password;
         settings.VirtualAdapter.Enabled = VirtualAdapterCheckBox.IsChecked == true;

@@ -584,7 +584,7 @@
                                 </Grid>
                                 <CheckBox x:Name="StartupCheckBox" Content="开机自动启动（所有用户，登录后运行）" Margin="0,12,0,0" FontSize="12" Foreground="#4A5055" />
                                 <CheckBox x:Name="RequireOtpOnExitCheckBox"
-                                          Content="退出程序需要教师授权（一次性密码或在线批准；关闭此项需授权）"
+                                          Content="退出程序需要教师授权（一次性密码或在线批准；未绑定前不受限制，关闭此项需授权）"
                                           Margin="0,10,0,0" FontSize="12" Foreground="#4A5055" />
                             </StackPanel>
                         </Border>

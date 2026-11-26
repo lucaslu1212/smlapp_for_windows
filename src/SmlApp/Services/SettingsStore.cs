@@ -21,6 +21,11 @@ public sealed class SettingsStore
                 var json = File.ReadAllText(AppPaths.ConfigFile);
                 var file = Json.Deserialize<ConfigFile>(json);
                 Settings = file?.Settings ?? new ClientSettings();
+
+                // v1 → v2：老配置没有 bound 字段。已填服务器与令牌的设备按“已绑定”处理，
+                // 避免升级后退出保护凭空失效；全新设备仍从“未绑定”开始，退出免授权。
+                if (file is null || file.Schema < 2)
+                    Settings.Bound = Settings.HasServerConfig;
             }
         }
         catch (Exception ex)
