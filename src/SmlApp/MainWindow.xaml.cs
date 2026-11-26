@@ -507,9 +507,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 退出保护生效期间，关闭保护开关或改动服务器连接（清空令牌可让保护失效）都视为敏感变更，需教师授权。
+        // 只有「设备当前在线」时才把关闭保护开关、改动服务器地址/令牌视为敏感变更并要求授权。
+        // 未连接（含首次装机、离线、换服务器前）时，配置一律免密码，避免装好就被锁死。
         var wantRequireOtpOnExit = RequireOtpOnExitCheckBox.IsChecked == true;
-        var exitZoneChanged = _runtime.Settings.Settings.ExitProtectionEnabled && (
+        var exitZoneChanged = _runtime.Client.IsConnected && wantRequireOtpOnExit && (
             wantRequireOtpOnExit != _runtime.Settings.Settings.RequireOtpOnExit ||
             !newUrl.Equals(_runtime.Settings.Settings.ServerUrl, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(TokenBox.Password, _runtime.Settings.Settings.Token, StringComparison.Ordinal));
