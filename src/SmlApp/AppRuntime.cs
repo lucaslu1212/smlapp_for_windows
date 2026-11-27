@@ -21,6 +21,11 @@ public sealed class AppRuntime : IAsyncDisposable
 
     public DateTimeOffset StartedAt { get; private set; }
 
+    private bool _localStateLoaded;
+
+    /// <summary>串行化下行指令处理（策略/审批依赖顺序），同时把耗时动作移出 WS 收包线程。</summary>
+    private readonly SemaphoreSlim _commandGate = new(1, 1);
+
     public AppRuntime()
     {
         AppPaths.EnsureAll();
@@ -46,17 +51,37 @@ public sealed class AppRuntime : IAsyncDisposable
                 await ReportPendingOtpAsync();
         };
 
-        Client.MessageReceived += async (_, message) =>
+        // 指令必须是串行的（策略、审批等依赖先后顺序），但**不能占用 WebSocket 收包线程**：
+        // HandleAsync 内部有同步耗时动作（截屏 + JPEG 编码 + Base64、语音提示、落盘），
+        // 若直接在收包线程上执行，心跳就发不出去、连接会被服务端判超时断开，
+        // 期间界面状态也不会更新（用户感知为「卡住没反应」）。
+        // 因此用一把串行锁把处理挪到独立任务上，收包线程只负责入队。
+        Client.MessageReceived += (_, message) =>
         {
-            await Commands.HandleAsync(message, async reply =>
+            _ = Task.Run(async () =>
             {
+                await _commandGate.WaitAsync().ConfigureAwait(false);
                 try
                 {
-                    await Client.SendAsync(reply);
+                    await Commands.HandleAsync(message, async reply =>
+                    {
+                        try
+                        {
+                            await Client.SendAsync(reply).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            LogService.Default.Warn("connection", "回执发送失败: " + ex.Message);
+                        }
+                    }).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    LogService.Default.Warn("connection", "回执发送失败: " + ex.Message);
+                    LogService.Default.Error("command", "指令处理异常: " + message.Type, ex);
+                }
+                finally
+                {
+                    _commandGate.Release();
                 }
             });
         };
@@ -101,30 +126,72 @@ public sealed class AppRuntime : IAsyncDisposable
         };
     }
 
-    public async Task StartAsync()
+    /// <summary>
+    /// 第一阶段：只做本地、快速的状态加载（读 config/records/otp 三个小 JSON）。
+    /// 界面需要这些数据才能正确显示，所以必须在建窗口之前完成；耗时都在毫秒级。
+    /// </summary>
+    public void LoadLocalState()
     {
-        // 先收紧安装/数据目录的 NTFS 权限，再加载配置、启动服务。
-        // 安装版才执行；已加固时只做一次轻量检查（毫秒级）。
-        AclGuard.EnsureProtected();
-
-        // 进程守护：安装版确保计划任务存在并启用（被杀后 ≤60 秒自动拉起）。
-        GuardTaskService.EnsureInstalled();
+        if (_localStateLoaded) return;
 
         StartedAt = DateTimeOffset.UtcNow;
         Settings.Load();
         Records.Load();
         Otp.Load();
         Network.Initialize();
+        _localStateLoaded = true;
+
+        LogService.Default.Info("app", $"数据目录: {AppPaths.DataRoot}");
+    }
+
+    /// <summary>
+    /// 第二阶段：启动较重的后台服务（ACL 加固整树遍历、计划任务 schtasks、代理监听、系统代理接管、WS 连接）。
+    ///
+    /// 这些操作可能各自耗时数十秒（首次 ACL 加固、schtasks 被任务计划服务拖慢、端口被占用重试等），
+    /// 因此**必须在窗口显示之后、在线程池上**执行。旧实现在 UI 线程里串行 await，
+    /// 一旦某一项卡住，窗口就永远不出现，用户看到的就是"程序卡死"。
+    /// </summary>
+    public async Task StartBackgroundAsync(CancellationToken token = default)
+    {
+        // ACL 加固：安装版才执行；已加固时只做一次轻量检查。
+        await Task.Run(() =>
+        {
+            try { AclGuard.EnsureProtected(); }
+            catch (Exception ex) { LogService.Default.Error("acl", "ACL 加固失败（继续运行）", ex); }
+        }, token).ConfigureAwait(false);
+
+        // 崩溃残留清理：上次被强杀/断电可能留下 DNS 接管与旁路路由。
+        // 必须在窗口显示后执行 —— 它们内部调用 netsh/route.exe，单条最坏 8 秒。
+        await Task.Run(() =>
+        {
+            try { VirtualAdapter.RecoverPending(); }
+            catch (Exception ex) { LogService.Default.Error("app", "恢复残留 DNS 接管失败（继续运行）", ex); }
+        }, token).ConfigureAwait(false);
+
+        await Task.Run(() =>
+        {
+            try { Network.Kernel.BypassRecoverPending(); }
+            catch (Exception ex) { LogService.Default.Error("app", "清理残留旁路路由失败（继续运行）", ex); }
+        }, token).ConfigureAwait(false);
+
+        // 进程守护：安装版确保计划任务存在并启用（被杀后 ≤60 秒自动拉起）。
+        await Task.Run(() =>
+        {
+            try { GuardTaskService.EnsureInstalled(); }
+            catch (Exception ex) { LogService.Default.Error("guard", "守护任务初始化失败（继续运行）", ex); }
+        }, token).ConfigureAwait(false);
 
         var current = Settings.Settings;
-        LogService.Default.Info("app", $"数据目录: {AppPaths.DataRoot}");
 
         AppGuard.Start();
-        await Proxy.StartAsync(current.ProxyPort);
+        await Proxy.StartAsync(current.ProxyPort).ConfigureAwait(false);
 
         // 只有用户明确开启时才接管系统代理；默认值是关闭的。
         if (current.TakeOverSystemProxy)
-            SystemProxy.Apply(current.ProxyPort);
+        {
+            // 改写注册表里的系统代理属于可能阻塞的 IO，放到线程池执行。
+            await Task.Run(() => SystemProxy.Apply(current.ProxyPort), token).ConfigureAwait(false);
+        }
 
         if (current.AutoConnect)
             Client.Start();
@@ -169,16 +236,47 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 依次停止各服务。每一步都单独限时并吞掉异常：
+    /// 退出路径上任何一步卡住（内核进程不响应、DNS 还原时 netsh 挂起等）都会让
+    /// “退出程序”永久转圈；限时后至少能走到进程结束。
+    /// </summary>
     public async Task StopAsync()
     {
-        await Client.StopAsync("客户端退出");
-        await Network.StopTunAsync();
-        await Network.Ai.SaveCacheAsync();
-        await VirtualAdapter.StopAsync();
-        SystemProxy.Revert();
-        await Proxy.StopAsync();
-        await AppGuard.StopAsync();
-        Settings.Save(silent: true);
+        await RunStepAsync("停止连接", () => Client.StopAsync("客户端退出"), 5).ConfigureAwait(false);
+        await RunStepAsync("停止 TUN", () => Network.StopTunAsync(), 8).ConfigureAwait(false);
+        await RunStepAsync("保存 AI 缓存", () => Network.Ai.SaveCacheAsync(), 5).ConfigureAwait(false);
+        await RunStepAsync("停止虚拟网卡", () => VirtualAdapter.StopAsync(), 8).ConfigureAwait(false);
+
+        try { SystemProxy.Revert(); }
+        catch (Exception ex) { LogService.Default.Warn("app", "还原系统代理失败: " + ex.Message); }
+
+        await RunStepAsync("停止代理", () => Proxy.StopAsync(), 5).ConfigureAwait(false);
+        await RunStepAsync("停止进程管控", () => AppGuard.StopAsync(), 5).ConfigureAwait(false);
+
+        try { Settings.Save(silent: true); }
+        catch (Exception ex) { LogService.Default.Warn("app", "退出时保存配置失败: " + ex.Message); }
+    }
+
+    /// <summary>执行一个清理步骤，超时或异常都只记录，不阻塞退出流程。</summary>
+    private static async Task RunStepAsync(string name, Func<Task> step, int timeoutSeconds)
+    {
+        try
+        {
+            var task = step();
+            if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(timeoutSeconds))).ConfigureAwait(false) != task)
+            {
+                LogService.Default.Warn("app", $"清理步骤「{name}」超过 {timeoutSeconds} 秒，已跳过");
+                _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                return;
+            }
+
+            await task.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogService.Default.Warn("app", $"清理步骤「{name}」失败: {ex.Message}");
+        }
     }
 
     public async ValueTask DisposeAsync()

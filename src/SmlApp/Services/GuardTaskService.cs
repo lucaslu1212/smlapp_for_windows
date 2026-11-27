@@ -262,15 +262,24 @@ public static class GuardTaskService
         using var process = Process.Start(psi)
             ?? throw new InvalidOperationException("无法启动 schtasks.exe");
 
-        // schtasks 输出很小，同步读取不会造成管道阻塞。
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
+        // 必须并发读管道 + 限时等待：
+        // 旧写法先同步 ReadToEnd() 再 WaitForExit，一旦 schtasks 卡住（任务计划服务繁忙、
+        // 提示交互权限等），ReadToEnd 会无限期阻塞 —— CommandTimeoutMs 根本不会生效，
+        // 表现为启动时程序直接卡死、窗口永不出现。
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
 
         if (!process.WaitForExit(CommandTimeoutMs))
         {
             try { process.Kill(entireProcessTree: true); } catch { }
+            try { process.WaitForExit(2000); } catch { }
             throw new TimeoutException("schtasks 执行超时");
         }
+
+        // 进程已退出，管道读端会在极短时间内结束；这里再设上限，避免异常句柄导致无限等待。
+        Task.WaitAll(new Task[] { stdoutTask, stderrTask }, 2000);
+        var stdout = stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : string.Empty;
+        var stderr = stderrTask.IsCompletedSuccessfully ? stderrTask.Result : string.Empty;
 
         return (process.ExitCode, stdout.Trim(), stderr.Trim());
     }

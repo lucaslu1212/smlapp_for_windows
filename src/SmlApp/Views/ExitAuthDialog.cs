@@ -284,7 +284,13 @@ public sealed class ExitAuthDialog : Window
 
     private void OnExitApprovalReceived(object? sender, ExitApproval e)
     {
-        Dispatcher.Invoke(() =>
+        // 该事件来自 WebSocket 指令处理线程。用异步投递而不是同步 Invoke：
+        // 同步等待 UI 线程时，若 UI 线程正阻塞在等待指令处理（或对话框嵌套消息循环），
+        // 双方互等就卡死；而且这里会设置 DialogResult，必须在 UI 线程执行。
+        var dispatcher = Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+
+        void Apply()
         {
             if (_pendingRequestId is null) return;
 
@@ -316,7 +322,22 @@ public sealed class ExitAuthDialog : Window
 
             StopWaiting();
             ShowStatus("教师拒绝了退出申请：" + (e.Reason ?? "未说明原因"));
-        });
+        }
+
+        if (dispatcher.CheckAccess()) { Apply(); return; }
+
+        try
+        {
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)(() =>
+            {
+                try { Apply(); }
+                catch (Exception ex) { LogService.Default.Error("exit-auth", "处理退出授权失败", ex); }
+            }));
+        }
+        catch (Exception ex)
+        {
+            LogService.Default.Warn("exit-auth", "投递退出授权失败: " + ex.Message);
+        }
     }
 
     private void StopWaiting()

@@ -156,6 +156,11 @@ public sealed class WintunDnsAdapterService : IVirtualNetworkFilterAdapter
         SetStatus("已停止；物理 DNS 已还原；未添加路由");
     }
 
+    /// <summary>
+    /// 恢复上次异常退出残留的 DNS 接管。必须在后台线程调用（内部会执行 netsh，最坏数秒）。
+    /// </summary>
+    public void RecoverPending() => _dnsLease.RecoverIfPending();
+
     private static bool ConfigureAddress(string adapterName, string address)
     {
         // 只为虚拟适配器设置一个本机 IPv4 /32 地址，不更改物理网卡或默认网关。
@@ -177,11 +182,19 @@ public sealed class WintunDnsAdapterService : IVirtualNetworkFilterAdapter
 
             using var process = Process.Start(start);
             if (process is null) return false;
+
+            // 并发读管道 + 限时等待（同 GuardTaskService）：只重定向不读，
+            // 子进程写满管道缓冲区后会永久阻塞，WaitForExit 永远返回 false。
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+
             if (!process.WaitForExit(10000))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return false;
             }
+
+            Task.WaitAll(new Task[] { stdout, stderr }, 2000);
             return process.ExitCode == 0;
         }
         catch

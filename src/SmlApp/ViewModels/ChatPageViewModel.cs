@@ -2,7 +2,9 @@ using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using SmlApp.Models;
+using SmlApp.Services;
 
 namespace SmlApp.ViewModels;
 
@@ -214,10 +216,37 @@ public sealed class ChatPageViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 把界面集合的变更投递到 UI 线程，且**不阻塞调用方**。
+    ///
+    /// 这些方法几乎都由后台线程调用（WebSocket 收包、指令处理、策略通知）。
+    /// 用同步 Invoke 时，一旦 UI 线程正在等待该后台线程持有的锁，就会互相等待死锁，
+    /// 表现为界面卡死。异步投递可以先返回，UI 线程按序处理。
+    /// </summary>
     private static void Dispatch(Action action)
     {
         var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess()) action();
-        else dispatcher.Invoke(action);
+        if (dispatcher is null) return;
+
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+
+        if (dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        try
+        {
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)(() =>
+            {
+                try { action(); }
+                catch (Exception ex) { LogService.Default.Error("chat", "界面更新失败", ex); }
+            }));
+        }
+        catch (Exception ex)
+        {
+            LogService.Default.Warn("chat", "界面更新投递失败: " + ex.Message);
+        }
     }
 }

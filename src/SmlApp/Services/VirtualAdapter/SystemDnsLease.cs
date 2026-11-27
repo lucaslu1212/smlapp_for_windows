@@ -28,12 +28,32 @@ public sealed class SystemDnsLease
 
     public SystemDnsLease()
     {
-        // 崩溃残留：先还原，再允许新的接管
-        if (File.Exists(_backupFile))
+        // 崩溃残留的还原**不在构造函数里做**：Restore() 会调用 netsh（每次最多 8 秒），
+        // 而本类是在 AppRuntime 构造期间建立的 —— 那一步发生在窗口显示之前，
+        // 一旦 netsh 卡住，程序就会一启动就"卡死"、窗口永不出现。
+        // 改为由启动后台阶段显式调用 RecoverIfPending()。
+        _pendingRecovery = File.Exists(_backupFile);
+        if (_pendingRecovery)
+            _log.Warn("dns-lease", "检测到上次未还原的 DNS 接管记录，将在后台恢复");
+    }
+
+    private readonly bool _pendingRecovery;
+
+    /// <summary>
+    /// 在后台线程执行崩溃残留的 DNS 还原。启动流程在窗口显示后调用。
+    /// 返回是否执行了还原动作。
+    /// </summary>
+    public bool RecoverIfPending()
+    {
+        if (!_pendingRecovery && !IsLeased) return false;
+        if (!File.Exists(_backupFile))
         {
-            _log.Warn("dns-lease", "检测到上次未还原的 DNS 接管记录，正在恢复");
-            Restore();
+            IsLeased = false;
+            return false;
         }
+
+        _log.Warn("dns-lease", "正在恢复上次未还原的 DNS 接管");
+        return Restore();
     }
 
     /// <summary>自动挑选带默认网关的物理网卡。</summary>
@@ -179,7 +199,19 @@ public sealed class SystemDnsLease
             using var process = Process.Start(info);
             if (process is null) return tolerateFailure;
 
-            process.WaitForExit(8000);
+            // 并发读管道 + 限时等待（原因同 GuardTaskService）：
+            // 只重定向不读，子进程写满缓冲区后会永久阻塞；而且旧写法忽略了 WaitForExit 的返回值，
+            // 超时后仍去读 ExitCode，会在未退出的进程上抛异常，把 DNS 还原流程带偏。
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit(8000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return tolerateFailure;
+            }
+
+            Task.WaitAll(new Task[] { stdout, stderr }, 2000);
             return tolerateFailure || process.ExitCode == 0;
         }
         catch

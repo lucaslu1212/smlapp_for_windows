@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows;
 using Microsoft.Win32;
 using SmlApp.Services;
@@ -40,7 +40,12 @@ public partial class App : System.Windows.Application
         {
             try
             {
-                _runtime?.StopAsync().GetAwaiter().GetResult();
+                // 会话结束（关机/注销）时 Windows 只给很短的时间。
+                // GetAwaiter().GetResult() 在 UI 线程上会与异步续延互相等待，
+                // 既可能死锁、又会拖到超时被杀；这里设一个硬上限，超时就放弃清理。
+                var stop = _runtime?.StopAsync();
+                if (stop is not null && !stop.Wait(TimeSpan.FromSeconds(8)))
+                    LogService.Default.Warn("app", "会话结束时清理超时，已跳过");
             }
             catch (Exception ex)
             {
@@ -49,7 +54,7 @@ public partial class App : System.Windows.Application
         };
     }
 
-    protected override async void OnStartup(StartupEventArgs e)
+    protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
@@ -89,7 +94,20 @@ public partial class App : System.Windows.Application
 
         // 运行时设置在 D 盘程序数据目录读取；不从 C 盘加载服务配置。
         _runtime = new AppRuntime();
-        await _runtime.StartAsync();
+
+        // 启动拆成两段，避免「某项慢操作把窗口卡在未显示状态」：
+        //   1) LoadLocalState：只读三个小 JSON，毫秒级，必须在建窗口前完成（界面要显示这些数据）；
+        //   2) StartBackgroundAsync：ACL 整树加固、schtasks 计划任务、代理监听、系统代理接管、WS 连接，
+        //      这些可能各耗时数十秒，全部放到线程池，窗口先出现再说。
+        try
+        {
+            _runtime.LoadLocalState();
+        }
+        catch (Exception ex)
+        {
+            // 本地状态读不出来也要进界面，服务层用默认配置即可。
+            LogService.Default.Error("app", "加载本地状态失败，使用默认配置", ex);
+        }
 
         _mainWindow = new MainWindow(_runtime, startupLaunch);
         MainWindow = _mainWindow;
@@ -97,6 +115,35 @@ public partial class App : System.Windows.Application
 
         InitializeTrayIcon();
         StartActivationListener();
+
+        StartBackgroundServices();
+    }
+
+    /// <summary>
+    /// 在后台启动较重服务，并给整体加时间上限。
+    /// 任何一项卡住都只记录日志，不阻塞界面；用户仍可正常操作。
+    /// </summary>
+    private void StartBackgroundServices()
+    {
+        var runtime = _runtime;
+        if (runtime is null) return;
+
+        _ = Task.Run(async () =>
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            try
+            {
+                await runtime.StartBackgroundAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                LogService.Default.Warn("app", "后台服务启动超时（3 分钟），已跳过剩余步骤");
+            }
+            catch (Exception ex)
+            {
+                LogService.Default.Error("app", "后台服务启动失败", ex);
+            }
+        });
     }
 
     private void InitializeTrayIcon()

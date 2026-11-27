@@ -93,6 +93,10 @@ public sealed class AppGuardService : IAsyncDisposable
                 var pid = process.Id;
                 current.Add(pid);
                 if (pid == Environment.ProcessId) continue;
+
+                // SessionId 也属于进程查询；对已退出的进程会抛 InvalidOperationException，
+                // 统一由下面的 catch 过滤。这里先取 SessionId 能挡掉绝大多数系统进程，
+                // 避免对每个进程都去读 MainModule（那是跨进程读取，慢且可能被驱动阻塞）。
                 if (process.SessionId != sessionId) continue;
 
                 var name = process.ProcessName;
@@ -101,6 +105,8 @@ public sealed class AppGuardService : IAsyncDisposable
                 var shouldBlock = policy.Mode switch
                 {
                     FilterMode.Blacklist => Matches(name, policy.Blacklist),
+                    // 白名单模式下才需要读 MainModule 判断是否为系统程序；
+                    // MainModule 读取可能因进程保护/驱动阻塞很久，因此只在必要时才调用。
                     FilterMode.Whitelist =>
                         !Matches(name, policy.Whitelist) &&
                         !(policy.AllowSystemProcesses && IsWindowsSystemProcess(process)),
@@ -109,7 +115,7 @@ public sealed class AppGuardService : IAsyncDisposable
 
                 if (shouldBlock) TryTerminate(process, name, pid);
             }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.Security.SecurityException)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.Security.SecurityException or NotSupportedException)
             {
                 // 进程在枚举期间退出、无权限或受保护时忽略
             }

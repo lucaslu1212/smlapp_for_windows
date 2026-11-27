@@ -141,6 +141,8 @@ public sealed class OtpGuard
     {
         if (payload is null) throw new ArgumentNullException(nameof(payload));
 
+        int available;
+        (string Codes, string Usages) persist;
         lock (_gate)
         {
             if (payload.Replace)
@@ -176,12 +178,17 @@ public sealed class OtpGuard
             }
 
             PruneExpiredNoLock();
-            PersistNoLock();
-            var available = _codes.Count(c => c.UsedCount < Math.Max(1, c.MaxUses));
-            _log.Info("otp", $"一次性密码已同步，可用 {available} 个");
-            RaiseChanged();
-            return available;
+            available = _codes.Count(c => c.UsedCount < Math.Max(1, c.MaxUses));
+            persist = SerializeNoLock();
         }
+
+        // 写盘与事件都在锁外：UI 线程每秒会读 StatusText（取同一把锁），
+        // 而在锁内做两次 File.Replace 时，只要磁盘慢（杀软扫描、机械盘、被 ACL 收紧的目录），
+        // 界面就会每秒被卡一下，累积起来就是「程序发卡」。
+        PersistSnapshot(persist);
+        _log.Info("otp", $"一次性密码已同步，可用 {available} 个");
+        RaiseChanged();
+        return available;
     }
 
     /// <summary>
@@ -191,6 +198,11 @@ public sealed class OtpGuard
     {
         var normalized = NormalizeCode(input ?? string.Empty);
         if (normalized.Length == 0) return null;
+
+        OtpGrant? grant = null;
+        OtpUsagePayload? recorded = null;
+        var lockedMessage = (string?)null;
+        (string Codes, string Usages) persist = (string.Empty, string.Empty);
 
         lock (_gate)
         {
@@ -209,7 +221,7 @@ public sealed class OtpGuard
                 if (match.UsedCount >= Math.Max(1, match.MaxUses))
                     _codes.Remove(match);
 
-                var usage = new OtpUsagePayload
+                recorded = new OtpUsagePayload
                 {
                     UsageId = Guid.NewGuid().ToString("N")[..12],
                     OtpId = match.OtpId,
@@ -219,15 +231,11 @@ public sealed class OtpGuard
                     AttemptHash = null,
                 };
 
-                AppendPendingNoLock(usage);
-                PersistNoLock();
+                AppendPendingNoLock(recorded);
+                persist = SerializeNoLock();
                 _failures = 0;
 
-                _log.Warn("otp", $"一次性密码验证通过：{action}（{match.IssuedBy}）");
-                RaiseUsageRecorded(usage);
-                RaiseChanged();
-
-                return new OtpGrant
+                grant = new OtpGrant
                 {
                     OtpId = match.OtpId,
                     IssuedBy = match.IssuedBy,
@@ -235,33 +243,42 @@ public sealed class OtpGuard
                     ExpiresAt = DateTimeOffset.FromUnixTimeMilliseconds(match.ExpiresAt),
                 };
             }
-
-            // 失败：记录尝试哈希（供教师端比对是否用了过期码），计数并在连续失败后锁定
-            _failures++;
-            var failure = new OtpUsagePayload
+            else
             {
-                UsageId = Guid.NewGuid().ToString("N")[..12],
-                OtpId = string.Empty,
-                UsedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Action = action,
-                Result = "failed",
-                AttemptHash = hash,
-            };
+                // 失败：记录尝试哈希（供教师端比对是否用了过期码），计数并在连续失败后锁定
+                _failures++;
+                recorded = new OtpUsagePayload
+                {
+                    UsageId = Guid.NewGuid().ToString("N")[..12],
+                    OtpId = string.Empty,
+                    UsedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    Action = action,
+                    Result = "failed",
+                    AttemptHash = hash,
+                };
 
-            AppendPendingNoLock(failure);
+                AppendPendingNoLock(recorded);
 
-            if (_failures >= MaxConsecutiveFailures)
-            {
-                _lockedUntil = DateTimeOffset.UtcNow.AddSeconds(LockoutSeconds);
-                _failures = 0;
-                _log.Warn("otp", $"连续输错 {MaxConsecutiveFailures} 次，一次性密码输入锁定 {LockoutSeconds} 秒");
+                if (_failures >= MaxConsecutiveFailures)
+                {
+                    _lockedUntil = DateTimeOffset.UtcNow.AddSeconds(LockoutSeconds);
+                    _failures = 0;
+                    lockedMessage = $"连续输错 {MaxConsecutiveFailures} 次，一次性密码输入锁定 {LockoutSeconds} 秒";
+                }
+
+                persist = SerializeNoLock();
             }
-
-            PersistNoLock();
-            RaiseUsageRecorded(failure);
-            RaiseChanged();
-            return null;
         }
+
+        // 事件与写盘都在锁外：订阅方会切到 UI 线程回读 StatusText/AvailableCount（重新取 _gate），
+        // 若持锁时同步等待 UI，就会形成「调用方等 UI、UI 等锁」的死锁（表现为输入密码后整窗卡死）。
+        if (lockedMessage is not null) _log.Warn("otp", lockedMessage);
+        if (persist.Codes.Length > 0) PersistSnapshot(persist);
+        if (grant is not null)
+            _log.Warn("otp", $"一次性密码验证通过：{action}（{grant.IssuedBy}）");
+        if (recorded is not null) RaiseUsageRecorded(recorded);
+        RaiseChanged();
+        return grant;
     }
 
     /// <summary>待上报的使用记录快照（含失败尝试）。不修改队列。</summary>
@@ -279,12 +296,17 @@ public sealed class OtpGuard
         if (reported is null) return;
 
         var ids = new HashSet<string>(reported.Select(u => u.UsageId), StringComparer.Ordinal);
+        var changed = false;
+        (string Codes, string Usages) persist = (string.Empty, string.Empty);
         lock (_gate)
         {
-            _pending.RemoveAll(u => ids.Contains(u.UsageId));
-            PersistNoLock();
-            RaiseChanged();
+            changed = _pending.RemoveAll(u => ids.Contains(u.UsageId)) > 0;
+            if (changed) persist = SerializeNoLock();
         }
+
+        // 锁外写盘 + 触发，避免与 UI 线程回读形成死锁（同 ApplySync）。
+        if (changed) PersistSnapshot(persist);
+        if (changed) RaiseChanged();
     }
 
     private void AppendPendingNoLock(OtpUsagePayload usage)
@@ -306,10 +328,17 @@ public sealed class OtpGuard
         _codes.RemoveAll(c => c.ExpiresAt > 0 && c.ExpiresAt <= now);
     }
 
-    private void PersistNoLock()
+    /// <summary>在锁内序列化快照（只做内存 → 字符串，不碰磁盘）。</summary>
+    private (string Codes, string Usages) SerializeNoLock()
+        => (Json.Serialize(new OtpCodesFile { Codes = _codes.ToList() }),
+            Json.Serialize(new OtpUsageFile { Usages = _pending.ToList() }));
+
+    /// <summary>在锁外把快照写盘，避免磁盘 IO 阻塞 UI 线程的状态读取。</summary>
+    private void PersistSnapshot((string Codes, string Usages) snapshot)
     {
-        WriteFileAtomic(AppPaths.OtpCodesFile, Json.Serialize(new OtpCodesFile { Codes = _codes.ToList() }));
-        WriteFileAtomic(AppPaths.OtpUsageFile, Json.Serialize(new OtpUsageFile { Usages = _pending.ToList() }));
+        if (snapshot.Codes.Length == 0) return;
+        WriteFileAtomic(AppPaths.OtpCodesFile, snapshot.Codes);
+        WriteFileAtomic(AppPaths.OtpUsageFile, snapshot.Usages);
     }
 
     private void WriteFileAtomic(string path, string content)

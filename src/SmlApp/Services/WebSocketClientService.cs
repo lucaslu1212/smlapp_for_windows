@@ -22,6 +22,9 @@ public sealed class ConnectionStateChangedEventArgs : EventArgs
 public sealed class WebSocketClientService : IAsyncDisposable
 {
     private const int MaxMessageBytes = 4 * 1024 * 1024;
+
+    /// <summary>单条消息的发送上限（取发送锁 + 写 socket 合计）。防止死连接上无限挂起。</summary>
+    private const int SendTimeoutSeconds = 15;
     private readonly SettingsStore _settings;
     private readonly LogService _log = LogService.Default;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -102,12 +105,37 @@ public sealed class WebSocketClientService : IAsyncDisposable
         if (bytes.Length > MaxMessageBytes)
             throw new InvalidOperationException("消息超过 4 MiB 限制，请通过后端附件传输通道发送大文件");
 
-        await _sendLock.WaitAsync(cancellationToken);
+        // 取锁与写入都必须有上限。旧实现只等调用方的 token（多数调用点传的是 default），
+        // 一旦网络半断（TCP 零窗口、运营商劫持、Wi-Fi 掉线后内核仍认为 socket 可用），
+        // SendAsync 会无限期挂起并一直持有 _sendLock：
+        //   - 心跳再也发不出去 → 服务端判超时踢线；
+        //   - 所有回执、截屏结果、OTP 上报全部排队 → 队列无限堆积、内存上涨；
+        //   - 界面侧的「发送」按钮一直转圈，看起来就是程序卡死。
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(SendTimeoutSeconds * 1000);
+
+        try
+        {
+            await _sendLock.WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"等待发送队列超时（{SendTimeoutSeconds} 秒），连接可能已失效");
+        }
+
         try
         {
             if (socket.State != WebSocketState.Open)
                 throw new InvalidOperationException("服务器连接已断开");
-            await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, cancellationToken);
+
+            await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // 发送超时说明这条连接已经不可用：主动关闭，让 RunAsync 走重连逻辑，
+            // 否则会一直挂在一条死连接上，直到下次心跳才发现。
+            try { socket.Abort(); } catch { }
+            throw new TimeoutException($"发送消息超时（{SendTimeoutSeconds} 秒），将重新连接");
         }
         finally
         {

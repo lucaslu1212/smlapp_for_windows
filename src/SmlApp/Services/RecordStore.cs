@@ -9,8 +9,10 @@ public sealed class RecordStore
     private const int MaxRecords = 1000;
     private readonly LogService _log = LogService.Default;
     private readonly List<BlockRecord> _records = new();
+    private readonly object _gate = new();
 
-    public IReadOnlyList<BlockRecord> Records => _records;
+    /// <summary>拦截记录的只读快照。每次访问返回副本，避免界面遍历时后台线程正在插入。</summary>
+    public IReadOnlyList<BlockRecord> Records => Snapshot();
 
     public event EventHandler<BlockRecord>? Added;
     public event EventHandler? Cleared;
@@ -24,8 +26,11 @@ public sealed class RecordStore
             var list = Json.Deserialize<List<BlockRecord>>(json);
             if (list is null) return;
 
-            _records.Clear();
-            _records.AddRange(list.OrderByDescending(r => r.At).Take(MaxRecords));
+            lock (_gate)
+            {
+                _records.Clear();
+                _records.AddRange(list.OrderByDescending(r => r.At).Take(MaxRecords));
+            }
         }
         catch (Exception ex)
         {
@@ -35,11 +40,16 @@ public sealed class RecordStore
 
     public void Add(BlockRecord record)
     {
-        _records.Insert(0, record);
-        while (_records.Count > MaxRecords)
-            _records.RemoveAt(_records.Count - 1);
-
-        Persist();
+        // 调用方是多条后台线程（进程管控轮询、代理、虚拟网卡、AI 巡检），
+        // 而 List<T> 不是线程安全的：并发 Insert 会抛 IndexOutOfRange/破坏内部数组，
+        // 异常冒到后台线程会让整个扫描循环退出，表现为管控悄悄失效甚至进程卡住。
+        lock (_gate)
+        {
+            _records.Insert(0, record);
+            while (_records.Count > MaxRecords)
+                _records.RemoveAt(_records.Count - 1);
+            PersistNoLock();
+        }
 
         try
         {
@@ -53,8 +63,12 @@ public sealed class RecordStore
 
     public void Clear()
     {
-        _records.Clear();
-        Persist();
+        lock (_gate)
+        {
+            _records.Clear();
+            PersistNoLock();
+        }
+
         try
         {
             Cleared?.Invoke(this, EventArgs.Empty);
@@ -65,7 +79,16 @@ public sealed class RecordStore
         }
     }
 
-    private void Persist()
+    /// <summary>返回当前记录的线程安全快照，供界面刷新使用（不要在锁外遍历内部列表）。</summary>
+    public IReadOnlyList<BlockRecord> Snapshot()
+    {
+        lock (_gate)
+        {
+            return _records.ToList();
+        }
+    }
+
+    private void PersistNoLock()
     {
         try
         {

@@ -55,10 +55,19 @@ public static class UninstallService
     /// </summary>
     public static void RecoverNetworkState()
     {
-        try { _ = new SystemProxyManager(); }
+        try
+        {
+            var proxy = new SystemProxyManager();
+            _ = proxy;
+        }
         catch (Exception ex) { LogService.Default.Warn("uninstall", "恢复系统代理失败: " + ex.Message); }
 
-        try { _ = new SystemDnsLease(); }
+        try
+        {
+            // 构造函数只做检测；必须显式调用 RecoverIfPending 才会真正执行 netsh/netsh 还原。
+            var lease = new SystemDnsLease();
+            lease.RecoverIfPending();
+        }
         catch (Exception ex) { LogService.Default.Warn("uninstall", "恢复 DNS 接管失败: " + ex.Message); }
     }
 

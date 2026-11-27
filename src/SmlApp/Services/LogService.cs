@@ -36,9 +36,29 @@ public sealed class LogService
             }
         }
 
+        // 订阅方（界面日志面板）必须异步投递：
+        // 旧实现若订阅方切到 UI 线程同步等待，而 UI 线程正在调用会写日志的方法（例如保存配置、
+        // 打开对话框），就会立刻自锁 —— 日志量一大就表现为整窗卡死。
         try
         {
-            LineAppended?.Invoke(this, line);
+            var handler = LineAppended;
+            if (handler is null) return;
+
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher is null)
+            {
+                handler.Invoke(this, line);
+                return;
+            }
+
+            if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+
+            dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,
+                (Action)(() =>
+                {
+                    try { handler.Invoke(this, line); }
+                    catch { /* 订阅者异常忽略 */ }
+                }));
         }
         catch
         {

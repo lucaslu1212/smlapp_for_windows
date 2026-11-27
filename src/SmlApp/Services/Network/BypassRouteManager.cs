@@ -26,12 +26,23 @@ public sealed class BypassRouteManager
 
     public BypassRouteManager()
     {
-        // 上次异常退出（进程被杀/断电）会留下路由，下次启动先清掉
-        if (File.Exists(_backupFile))
-        {
-            _log.Warn("bypass", "发现上次未清理的旁路路由，正在删除");
-            RestoreFromFile();
-        }
+        // 上次异常退出（进程被杀/断电）会留下路由，需要清理。
+        // 但清理要调用 route.exe（每条最多 8 秒），而本类在 AppRuntime 构造期间建立，
+        // 那一步发生在窗口显示之前 —— 若在此同步执行，开机后可能长时间白屏/卡死。
+        // 因此只记录待清理，由启动后台阶段显式调用 RecoverIfPending()。
+        _pendingRecovery = File.Exists(_backupFile);
+    }
+
+    private readonly bool _pendingRecovery;
+
+    /// <summary>在后台线程清理上次残留的旁路路由。启动流程在窗口显示后调用。</summary>
+    public void RecoverIfPending()
+    {
+        if (!_pendingRecovery) return;
+        if (!File.Exists(_backupFile)) return;
+
+        _log.Warn("bypass", "发现上次未清理的旁路路由，正在删除");
+        RestoreFromFile();
     }
 
     /// <summary>为指定主机名/IP 添加旁路路由。返回成功添加的目标。</summary>
@@ -176,12 +187,19 @@ public sealed class BypassRouteManager
 
             using var process = Process.Start(info);
             if (process is null) return false;
+
+            // 必须并发读管道：route.exe 输出虽小，但若只重定向不读取，
+            // 一旦子进程写满管道缓冲区就会永久阻塞在写操作上，WaitForExit 也就永远等不到。
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+
             if (!process.WaitForExit(8000))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return false;
             }
 
+            Task.WaitAll(new Task[] { stdout, stderr }, 2000);
             return process.ExitCode == 0;
         }
         catch

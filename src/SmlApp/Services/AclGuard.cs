@@ -20,18 +20,28 @@ namespace SmlApp.Services;
 /// </summary>
 public static class AclGuard
 {
-    /// <summary>判定"普通用户不该有的写类权限"。Modify 是复合值，按位与可覆盖 Write/Delete。</summary>
+    /// <summary>
+    /// 判定"普通用户不该有的写类权限"。
+    ///
+    /// 注意：这里**不能**把 <see cref="FileSystemRights.Modify"/> 放进掩码。
+    /// Modify 是复合值，其中包含 <see cref="FileSystemRights.Synchronize"/>；
+    /// 而 ReadAndExecute 也带 Synchronize（这是正常只读权限的一部分）。
+    /// 一旦把 Modify 计入掩码，按位与就永远不为 0，于是每次启动都判定"需要加固"，
+    /// 进而重复整树重设 ACL（实测每次约 2~3 秒），既拖慢启动又毫无意义。
+    /// 下面列出的是真正的写权限原子位，已覆盖 Modify 的全部写语义。
+    /// </summary>
     private const FileSystemRights WriteLikeRights =
         FileSystemRights.Write |
-        FileSystemRights.Modify |
+        FileSystemRights.WriteData |
+        FileSystemRights.AppendData |
+        FileSystemRights.WriteExtendedAttributes |
+        FileSystemRights.WriteAttributes |
         FileSystemRights.Delete |
         FileSystemRights.DeleteSubdirectoriesAndFiles |
         FileSystemRights.ChangePermissions |
-        FileSystemRights.TakeOwnership |
-        FileSystemRights.AppendData |
-        FileSystemRights.WriteExtendedAttributes;
+        FileSystemRights.TakeOwnership;
 
-    /// <summary>启动时调用：安装版若尚未加固或已被放宽，则整树重新收紧。</summary>
+    /// <summary>启动时调用：安装版若尚未加固或已被放宽，则重新收紧。</summary>
     public static void EnsureProtected()
     {
         if (!UninstallService.IsProvisioned)
@@ -40,9 +50,30 @@ public static class AclGuard
             return;
         }
 
-        var targets = new List<string>();
         var installDir = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
-        targets.Add(installDir);
+
+        // 关键的安装目录校验：HKLM 标记是"这台机器装过本程序"，不代表"当前这份二进制就是安装版"。
+        // 开发机装了正式版后，build/bin 下的调试产物同样会读到该标记；
+        // 若按标记无脑加固，会把开发者自己的输出目录锁成只读 ——
+        // 后续编译直接 Access denied，程序也写不了日志/data。
+        // 只有当前目录与标记里的 InstallDir 一致（安装版）才执行加固。
+        var markedDir = UninstallService.ReadInstalledDir();
+        if (string.IsNullOrWhiteSpace(markedDir) ||
+            !PathsEqual(installDir, Path.GetFullPath(markedDir).TrimEnd(Path.DirectorySeparatorChar)))
+        {
+            LogService.Default.Info("acl",
+                $"当前目录不是安装目录（标记为 {markedDir ?? "空"}），跳过 ACL 加固: {installDir}");
+            return;
+        }
+
+        // 保护自己的可执行文件：无写权限时加固会让本程序既无法编译更新、也无法写自身日志。
+        if (!CanWriteTo(installDir))
+        {
+            LogService.Default.Warn("acl", $"当前账户对 {installDir} 无写权限，跳过加固以免自锁");
+            return;
+        }
+
+        var targets = new List<string> { installDir };
 
         // 数据目录通常在安装目录内（随继承生效）；被 SMLAPP_DATA 指到别处时单独加固。
         var dataDir = Path.GetFullPath(AppPaths.DataRoot).TrimEnd(Path.DirectorySeparatorChar);
@@ -56,7 +87,18 @@ public static class AclGuard
             {
                 var info = new DirectoryInfo(dir);
                 if (!info.Exists) continue;
-                if (!NeedsProtection(info)) continue;
+
+                // 快速判定：根目录 ACL 已锁定且普通用户无写权限时，
+                // 直接认为整树已加固，**不再逐个子目录/文件遍历**。
+                // 旧实现每次把 Modify 当写权限掩码，而 Modify 含 Synchronize、
+                // ReadAndExecute 也含 Synchronize，导致永远误判"需要加固"，
+                // 每次启动都整树重设 ACL（实测 2~3 秒），叠加在启动路径上就是明显卡顿。
+                // 目录规则带 ContainerInherit|ObjectInherit，新建项会自动继承。
+                if (!NeedsProtection(info))
+                {
+                    LogService.Default.Info("acl", $"NTFS 权限已是加固状态，跳过整树检查: {dir}");
+                    continue;
+                }
 
                 HardenTree(info);
                 hardened++;
@@ -71,6 +113,29 @@ public static class AclGuard
 
         if (hardened == 0)
             LogService.Default.Info("acl", "NTFS 权限已是加固状态，跳过");
+    }
+
+    /// <summary>路径比较（忽略大小写与末尾分隔符）。</summary>
+    private static bool PathsEqual(string left, string right)
+        => string.Equals(
+            left.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            right.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>当前账户能否在该目录写入（加固前自检，避免把程序锁死）。</summary>
+    private static bool CanWriteTo(string dir)
+    {
+        var probe = Path.Combine(dir, ".acl-write-test");
+        try
+        {
+            File.WriteAllText(probe, "ok");
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void HardenTree(DirectoryInfo root)

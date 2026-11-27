@@ -60,6 +60,9 @@ public sealed class ClashKernelService : IAsyncDisposable
         ResolveCorePath();
     }
 
+    /// <summary>在后台清理上次残留的旁路路由（内部会调用 route.exe，必须离开 UI 线程）。</summary>
+    public void BypassRecoverPending() => _bypass.RecoverIfPending();
+
     /// <summary>重新定位内核文件（用户可能刚把 mihomo.exe 放进 core 目录）。</summary>
     public void ResolveCorePath()
     {

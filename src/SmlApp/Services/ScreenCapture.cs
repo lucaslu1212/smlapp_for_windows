@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace SmlApp.Services;
@@ -16,21 +17,61 @@ public static class ScreenCapture
         if (bounds.Width <= 0 || bounds.Height <= 0)
             throw new InvalidOperationException("显示器尺寸无效");
 
-        using var full = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
-        using (var graphics = Graphics.FromImage(full))
-        {
-            graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
-        }
+        // 4K 屏下 Bitmap 分配 + DrawImage + JPEG 编码合计可达数百毫秒，
+        // 且顺序敏感（可能触发显卡驱动内部锁）。放在独立线程执行，
+        // 不占用指令处理线程与 UI 线程，避免「截屏一次，整机卡一下」。
+        byte[]? data = null;
+        var width = 0;
+        var height = 0;
+        Exception? failure = null;
 
-        var target = ScaleToWidth(full, maxWidth);
-        try
+        var worker = new Thread(() =>
         {
-            return (EncodeJpeg(target, quality), target.Width, target.Height);
-        }
-        finally
+            try
+            {
+                using var full = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
+                using (var graphics = Graphics.FromImage(full))
+                {
+                    graphics.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
+                }
+
+                var target = ScaleToWidth(full, maxWidth);
+                try
+                {
+                    data = EncodeJpeg(target, quality);
+                    width = target.Width;
+                    height = target.Height;
+                }
+                finally
+                {
+                    if (!ReferenceEquals(target, full)) target.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        })
         {
-            if (!ReferenceEquals(target, full)) target.Dispose();
-        }
+            IsBackground = true,
+            Name = "SmlApp.ScreenCapture",
+        };
+
+        worker.SetApartmentState(ApartmentState.STA); // GDI+ / CopyFromScreen 需要 STA
+        worker.Start();
+
+        // 上限 15 秒：远程桌面断连、显卡驱动挂起时 CopyFromScreen 可能长时间不返回，
+        // 没有上限就会让这次指令永远悬挂，后续心跳与指令全部排队（表现为卡死）。
+        if (!worker.Join(TimeSpan.FromSeconds(15)))
+            throw new TimeoutException("截屏超时（15 秒），屏幕采集未响应");
+
+        if (failure is not null)
+            throw new InvalidOperationException("截屏失败：" + failure.Message, failure);
+
+        if (data is null)
+            throw new InvalidOperationException("截屏未产生图像数据");
+
+        return (data, width, height);
     }
 
     private static Bitmap ScaleToWidth(Bitmap source, int maxWidth)

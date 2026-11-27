@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
@@ -61,8 +61,8 @@ public partial class MainWindow : Window
         _runtime.Proxy.Blocked += Proxy_Blocked;
         _runtime.VirtualAdapter.Blocked += VirtualAdapter_Blocked;
         _runtime.VirtualAdapter.StatusChanged += VirtualAdapter_StatusChanged;
-        _runtime.Network.Kernel.StateChanged += (_, _) => Dispatcher.Invoke(UpdateKernelUi);
-        _runtime.Network.PolicyApplied += (_, _) => Dispatcher.Invoke(UpdateKernelUi);
+        _runtime.Network.Kernel.StateChanged += (_, _) => PostToUi(UpdateKernelUi);
+        _runtime.Network.PolicyApplied += (_, _) => PostToUi(UpdateKernelUi);
         _runtime.Settings.Changed += Settings_Changed;
         _runtime.Otp.Changed += Otp_Changed;
 
@@ -254,6 +254,7 @@ public partial class MainWindow : Window
     private void LoadRecords()
     {
         _visibleRecords.Clear();
+        // Records 现在返回快照副本，遍历期间后台线程继续插入也不会破坏这次刷新。
         foreach (var record in _runtime.Records.Records.OrderByDescending(r => r.At))
             _visibleRecords.Add(record);
         RecordCountText.Text = $"共 {_visibleRecords.Count} 条记录";
@@ -324,7 +325,43 @@ public partial class MainWindow : Window
     private void Otp_Changed(object? sender, EventArgs e)
     {
         if (OtpStatusText is null) return;
-        Dispatcher.Invoke(() => OtpStatusText.Text = _runtime.Otp.StatusText);
+        // 用 PostToUi（异步）而不是同步 Invoke：该事件可能在后台线程触发，
+        // 若同步等待 UI 线程、而 UI 线程又回读 OtpGuard 内部锁，会死锁。
+        PostToUi(() => OtpStatusText.Text = _runtime.Otp.StatusText);
+    }
+
+    /// <summary>
+    /// 把界面更新投递到 UI 线程，并且**从不阻塞调用方**。
+    ///
+    /// 这类事件几乎都来自后台线程（WebSocket 收包、内核进程、DNS 适配器、OTP 同步）。
+    /// 用同步 Dispatcher.Invoke 时，只要 UI 线程此刻正阻塞等待该后台线程持有的锁/任务，
+    /// 就会互相等待形成死锁，表现就是「程序突然卡死、界面无响应」。
+    /// 因此统一改为异步投递：后台线程立即返回，UI 线程按序执行。
+    /// </summary>
+    private void PostToUi(Action action)
+    {
+        var dispatcher = Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+
+        if (dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        try
+        {
+            dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)(() =>
+            {
+                try { action(); }
+                catch (Exception ex) { LogService.Default.Error("ui", "界面更新失败", ex); }
+            }));
+        }
+        catch (Exception ex)
+        {
+            // 窗口已关闭或调度器不可用：丢弃这次刷新，不能抛回后台线程。
+            LogService.Default.Warn("ui", "界面更新投递失败: " + ex.Message);
+        }
     }
 
     private async void SavePolicy_Click(object sender, RoutedEventArgs e)
@@ -827,7 +864,7 @@ public partial class MainWindow : Window
 
     private void Client_StateChanged(object? sender, ConnectionStateChangedEventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        PostToUi(() =>
         {
             HeaderStatus.Text = string.IsNullOrWhiteSpace(e.Detail) ? e.State : $"{e.State} · {e.Detail}";
             var color = e.State == "已连接" ? Color.FromRgb(7, 193, 96)
@@ -842,7 +879,7 @@ public partial class MainWindow : Window
     private void Commands_CallRequested(object? sender, CallRequest e)
     {
         _chat.AppendTeacherMessage(e.TeacherName, e.Text);
-        Dispatcher.Invoke(() =>
+        PostToUi(() =>
         {
             ShowPage("chat");
             _chat.SelectedConversation = _chat.TeacherConversation;
@@ -855,7 +892,7 @@ public partial class MainWindow : Window
 
     private void Commands_NoticeRequested(object? sender, NoticeRequest e)
     {
-        Dispatcher.Invoke(() => ShowNotice(e));
+        PostToUi(() => ShowNotice(e));
     }
 
     private void ShowNotice(NoticeRequest e)
@@ -909,7 +946,7 @@ public partial class MainWindow : Window
 
     private void Commands_PolicyUpdated(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        PostToUi(() =>
         {
             LoadPolicyIntoUi();
             UpdateDiagnostics();
@@ -920,7 +957,7 @@ public partial class MainWindow : Window
 
     private void Records_Added(object? sender, BlockRecord e)
     {
-        Dispatcher.Invoke(() =>
+        PostToUi(() =>
         {
             _visibleRecords.Insert(0, e);
             while (_visibleRecords.Count > 1000) _visibleRecords.RemoveAt(_visibleRecords.Count - 1);
@@ -930,7 +967,7 @@ public partial class MainWindow : Window
 
     private void Records_Cleared(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        PostToUi(() =>
         {
             _visibleRecords.Clear();
             RecordCountText.Text = "共 0 条记录";
@@ -947,12 +984,12 @@ public partial class MainWindow : Window
 
     private void VirtualAdapter_StatusChanged(object? sender, string e)
     {
-        Dispatcher.Invoke(() => VirtualAdapterStatusText.Text = e);
+        PostToUi(() => VirtualAdapterStatusText.Text = e);
     }
 
     private void Settings_Changed(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(() =>
+        PostToUi(() =>
         {
             DeviceNameText.Text = _runtime.Settings.Settings.DeviceName;
             DeviceClassText.Text = string.IsNullOrWhiteSpace(_runtime.Settings.Settings.Classroom) ? "尚未配置教室" : _runtime.Settings.Settings.Classroom;
