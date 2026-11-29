@@ -564,28 +564,43 @@
 
                         <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
                             <StackPanel>
-                                <TextBlock Text="教室设备" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,15" />
+                                <TextBlock Text="设备配置" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+                                <TextBlock Text="以下配置由服务器统一下发，本机只做缓存、不在此处修改。如需调整请联系管理员在网站后台修改。"
+                                           FontSize="11" Foreground="#90969B" Margin="0,0,0,11" TextWrapping="Wrap" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="120" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
-                                        <RowDefinition Height="44" />
-                                        <RowDefinition Height="44" />
-                                        <RowDefinition Height="44" />
+                                        <RowDefinition Height="34" />
+                                        <RowDefinition Height="34" />
+                                        <RowDefinition Height="34" />
+                                        <RowDefinition Height="34" />
+                                        <RowDefinition Height="34" />
+                                        <RowDefinition Height="34" />
+                                        <RowDefinition Height="34" />
                                     </Grid.RowDefinitions>
                                     <TextBlock Text="设备名称" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
-                                    <TextBox x:Name="DeviceNameBox" Grid.Column="1" Margin="0,4" />
+                                    <TextBlock x:Name="CfgDeviceNameText" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
                                     <TextBlock Grid.Row="1" Text="教室 / 班级" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
-                                    <TextBox x:Name="ClassroomBox" Grid.Row="1" Grid.Column="1" Margin="0,4" />
-                                    <TextBlock Grid.Row="2" Text="本地 HTTP 代理端口" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
-                                    <TextBox x:Name="ProxyPortBox" Grid.Row="2" Grid.Column="1" Margin="0,4" />
+                                    <TextBlock x:Name="CfgClassroomText" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
+                                    <TextBlock Grid.Row="2" Text="退出保护" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBlock x:Name="CfgExitProtectText" Grid.Row="2" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
+                                    <TextBlock Grid.Row="3" Text="本地代理端口" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBlock x:Name="CfgProxyPortText" Grid.Row="3" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
+                                    <TextBlock Grid.Row="4" Text="心跳间隔" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBlock x:Name="CfgHeartbeatText" Grid.Row="4" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
+                                    <TextBlock Grid.Row="5" Text="程序管控" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBlock x:Name="CfgAppPolicyText" Grid.Row="5" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
+                                    <TextBlock Grid.Row="6" Text="网页管控" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <TextBlock x:Name="CfgWebPolicyText" Grid.Row="6" Grid.Column="1" VerticalAlignment="Center" Foreground="#2B3034" FontSize="12" />
                                 </Grid>
-                                <CheckBox x:Name="StartupCheckBox" Content="开机自动启动（所有用户，登录后运行）" Margin="0,12,0,0" FontSize="12" Foreground="#4A5055" />
-                                <CheckBox x:Name="RequireOtpOnExitCheckBox"
-                                          Content="退出程序需要教师授权（一次性密码或在线批准；未绑定前不受限制，关闭此项需授权）"
-                                          Margin="0,10,0,0" FontSize="12" Foreground="#4A5055" />
+                                <TextBlock x:Name="CfgSourceText" Text="配置来源：尚未从服务器获取"
+                                           FontSize="11" Foreground="#90969B" Margin="0,10,0,0" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                    <Button Content="重新从服务器获取" Style="{StaticResource OutlineButtonStyle}" Click="RefreshConfig_Click" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

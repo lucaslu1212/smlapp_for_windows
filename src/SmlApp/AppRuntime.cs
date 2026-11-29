@@ -19,9 +19,16 @@ public sealed class AppRuntime : IAsyncDisposable
     public CommandHandler Commands { get; }
     public OtpGuard Otp { get; }
 
+    /// <summary>设备配置：服务器为权威来源，本地只缓存（默认 10 分钟）。</summary>
+    public DeviceConfigService DeviceConfig { get; }
+
     public DateTimeOffset StartedAt { get; private set; }
 
     private bool _localStateLoaded;
+
+    /// <summary>配置缓存刷新循环。</summary>
+    private Task? _configRefreshTask;
+    private readonly CancellationTokenSource _configCts = new();
 
     /// <summary>串行化下行指令处理（策略/审批依赖顺序），同时把耗时动作移出 WS 收包线程。</summary>
     private readonly SemaphoreSlim _commandGate = new(1, 1);
@@ -39,7 +46,8 @@ public sealed class AppRuntime : IAsyncDisposable
         VirtualAdapter = new WintunDnsAdapterService(Settings, Records);
         Client = new WebSocketClientService(Settings);
         Otp = new OtpGuard(Settings);
-        Commands = new CommandHandler(Settings, Records, Otp);
+        DeviceConfig = new DeviceConfigService(Settings);
+        Commands = new CommandHandler(Settings, Records, Otp, DeviceConfig);
 
         // 每次连接成功（含重连）后：先补报离线期间的一次性密码使用，再拉取最新可用码
         Client.AfterHelloHook = OnAfterHelloAsync;
@@ -138,10 +146,13 @@ public sealed class AppRuntime : IAsyncDisposable
         Settings.Load();
         Records.Load();
         Otp.Load();
+        // 先加载上次的配置缓存并应用，保证断网冷启动时也有可用配置（服务器拉取随后进行）。
+        DeviceConfig.Load();
         Network.Initialize();
         _localStateLoaded = true;
 
         LogService.Default.Info("app", $"数据目录: {AppPaths.DataRoot}");
+        LogService.Default.Info("config-cache", DeviceConfig.StatusText);
     }
 
     /// <summary>
@@ -195,6 +206,9 @@ public sealed class AppRuntime : IAsyncDisposable
 
         if (current.AutoConnect)
             Client.Start();
+
+        // 配置缓存刷新：过期后重新拉取；拉不到就继续用过期缓存（不影响教室使用）。
+        StartConfigRefreshLoop(_configCts.Token);
     }
 
     /// <summary>把待上报的一次性密码使用记录发给服务器。发送成功才从队列移除；失败留待下次连接。</summary>
@@ -223,6 +237,13 @@ public sealed class AppRuntime : IAsyncDisposable
         return Client.SendAsync(Envelope.Create(UpstreamTypes.OtpPull, (object?)null));
     }
 
+    /// <summary>主动向服务器请求最新设备配置（服务器是权威来源）。</summary>
+    public Task RequestDeviceConfigAsync()
+    {
+        if (!Client.IsConnected) return Task.CompletedTask;
+        return Client.SendAsync(Envelope.Create(UpstreamTypes.ConfigPull, (object?)null));
+    }
+
     private async Task OnAfterHelloAsync(CancellationToken token)
     {
         try
@@ -234,6 +255,57 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             LogService.Default.Warn("otp", "连接后一次性密码同步失败: " + ex.Message);
         }
+
+        // 配置以服务器为准：每次连上（含重连）立即拉一次，不等缓存过期。
+        // 拉取失败不影响运行，继续用已有缓存（可能是过期的）。
+        try
+        {
+            await Client.SendAsync(Envelope.Create(UpstreamTypes.ConfigPull, (object?)null));
+        }
+        catch (Exception ex)
+        {
+            LogService.Default.Warn("config-cache", "连接后拉取设备配置失败，沿用本地缓存: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 定时检查配置缓存：过期就重新拉取。
+    ///
+    /// 关键约定：**拉取失败时继续使用过期缓存**，绝不清空配置。
+    /// 教室电脑断网或服务器故障时必须照常运行，管控不能因此失效。
+    /// </summary>
+    private void StartConfigRefreshLoop(CancellationToken token)
+    {
+        _configRefreshTask = Task.Run(async () =>
+        {
+            // 每 30 秒检查一次是否过期（缓存 TTL 由服务器给，默认 600 秒）。
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    if (DeviceConfig.IsFresh) continue;
+
+                    if (!Client.IsConnected)
+                    {
+                        // 断网：不动缓存，等重连后由 AfterHelloHook 拉取。
+                        LogService.Default.Warn("config-cache",
+                            $"设备配置缓存已过期，但当前离线，继续使用缓存（{DeviceConfig.Cache?.DescribeAge() ?? "无"}）");
+                        continue;
+                    }
+
+                    try
+                    {
+                        await RequestDeviceConfigAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.Default.Warn("config-cache", "刷新设备配置失败，继续使用缓存: " + ex.Message);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, CancellationToken.None);
     }
 
     /// <summary>
@@ -243,6 +315,13 @@ public sealed class AppRuntime : IAsyncDisposable
     /// </summary>
     public async Task StopAsync()
     {
+        // 先停配置刷新循环，避免退出过程中还在发 config.pull。
+        try { _configCts.Cancel(); } catch { }
+        if (_configRefreshTask is not null)
+        {
+            try { await Task.WhenAny(_configRefreshTask, Task.Delay(2000)).ConfigureAwait(false); } catch { }
+        }
+
         await RunStepAsync("停止连接", () => Client.StopAsync("客户端退出"), 5).ConfigureAwait(false);
         await RunStepAsync("停止 TUN", () => Network.StopTunAsync(), 8).ConfigureAwait(false);
         await RunStepAsync("保存 AI 缓存", () => Network.Ai.SaveCacheAsync(), 5).ConfigureAwait(false);

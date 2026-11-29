@@ -109,6 +109,9 @@ public static class UpstreamTypes
 
     /// <summary>申请退出程序：主实例运行中发起，请教师在教师端在线批准（走主连接）。</summary>
     public const string ExitRequest = "exit.request";
+
+    /// <summary>拉取设备配置：服务器是权威来源，本地只缓存（默认 10 分钟）。</summary>
+    public const string ConfigPull = "config.pull";
 }
 
 /// <summary>消息类型常量：服务器 → 客户端。</summary>
@@ -139,6 +142,12 @@ public static class DownstreamTypes
 
     /// <summary>教师拒绝退出程序。</summary>
     public const string ExitDeny = "exit.deny";
+
+    /// <summary>下发设备配置（既是主动推送，也是 config.pull 的应答）。</summary>
+    public const string ConfigPush = "config.push";
+
+    /// <summary>服务器拒绝下发配置（设备记录不存在等）。</summary>
+    public const string ConfigDeny = "config.deny";
 }
 
 /// <summary>事件种类，用于 event 消息的 kind 字段。</summary>

@@ -34,6 +34,7 @@ public sealed class CommandHandler
     private readonly SettingsStore _settings;
     private readonly RecordStore _records;
     private readonly OtpGuard _otp;
+    private readonly DeviceConfigService _deviceConfig;
     private readonly LogService _log = LogService.Default;
 
     public event EventHandler<CallRequest>? CallRequested;
@@ -47,11 +48,13 @@ public sealed class CommandHandler
     public event EventHandler<string>? Kicked;
     public event EventHandler<string>? ActivityLogged;
 
-    public CommandHandler(SettingsStore settings, RecordStore records, OtpGuard otp)
+    public CommandHandler(SettingsStore settings, RecordStore records, OtpGuard otp,
+                          DeviceConfigService deviceConfig)
     {
         _settings = settings;
         _records = records;
         _otp = otp;
+        _deviceConfig = deviceConfig;
     }
 
     public async Task HandleAsync(Envelope message, Func<Envelope, Task> sendAsync)
@@ -105,6 +108,14 @@ public sealed class CommandHandler
 
                 case DownstreamTypes.OtpSync:
                     await HandleOtpSyncAsync(message, sendAsync);
+                    break;
+
+                case DownstreamTypes.ConfigPush:
+                    HandleConfigPush(message, sendAsync);
+                    break;
+
+                case DownstreamTypes.ConfigDeny:
+                    _log.Warn("command", "服务器拒绝下发配置（设备记录可能不存在）");
                     break;
 
                 case DownstreamTypes.ExitGrant:
@@ -269,6 +280,30 @@ public sealed class CommandHandler
         var available = _otp.ApplySync(payload);
         _log.Info("command", $"一次性密码集已同步，当前可用 {available} 个");
         await ReplyAsync(sendAsync, message, true, $"已同步，可用 {available} 个");
+    }
+
+    /// <summary>
+    /// 收到服务器下发的设备配置。服务器是权威来源，这里只做「应用 + 写缓存」，
+    /// 然后通知界面刷新（策略/端口等可能已变化）。
+    /// </summary>
+    private void HandleConfigPush(Envelope message, Func<Envelope, Task> sendAsync)
+    {
+        var payload = message.Read<CachedDeviceConfig>();
+        if (payload is null)
+        {
+            _log.Warn("command", "config.push 内容无效，忽略");
+            return;
+        }
+
+        if (!_deviceConfig.Apply(payload))
+        {
+            _log.Warn("command", "config.push 应用失败，沿用原有配置");
+            return;
+        }
+
+        ActivityLogged?.Invoke(this, "设备配置已从服务器更新");
+        // 配置可能包含策略/端口变化，复用既有刷新通道通知界面与内核。
+        PolicyUpdated?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task HandleExitApprovalAsync(Envelope message, Func<Envelope, Task> sendAsync)

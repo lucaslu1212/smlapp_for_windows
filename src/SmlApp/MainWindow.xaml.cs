@@ -172,20 +172,11 @@ public partial class MainWindow : Window
         _loadingSettings = true;
         try
         {
-            DeviceNameBox.Text = settings.DeviceName;
-            ClassroomBox.Text = settings.Classroom;
-            ProxyPortBox.Text = settings.ProxyPort.ToString();
-            // 服务器地址不再出现在界面，也不存在配置文件里（见 ClientSettings.ServerUrl）。
+            // 设备码仍需本地填写（首次接入），其余配置全部由服务器下发，这里只读展示。
             TokenBox.Password = settings.Token;
             DeviceNameText.Text = string.IsNullOrWhiteSpace(settings.DeviceName) ? Environment.MachineName : settings.DeviceName;
             DeviceClassText.Text = string.IsNullOrWhiteSpace(settings.Classroom) ? "尚未配置教室" : settings.Classroom;
-            StartupCheckBox.IsChecked = StartupService.IsEnabled;
-            RequireOtpOnExitCheckBox.IsChecked = settings.RequireOtpOnExit;
-            RequireOtpOnExitCheckBox.ToolTip = !settings.HasServerConfig
-                ? "尚未填写设备码，保护暂不生效"
-                : settings.Bound
-                    ? "已绑定：退出需要一次性密码或教师在线批准"
-                    : "尚未绑定：退出暂不需要授权，首次连接成功后自动生效";
+            LoadConfigDisplay();
         }
         finally
         {
@@ -193,6 +184,57 @@ public partial class MainWindow : Window
         }
 
         LoadPolicyIntoUi();
+    }
+
+    /// <summary>刷新「设备配置」只读展示区域（数据来自服务器下发的缓存）。</summary>
+    private void LoadConfigDisplay()
+    {
+        var settings = _runtime.Settings.Settings;
+        var config = _runtime.DeviceConfig;
+
+        if (CfgDeviceNameText is null) return;
+
+        CfgDeviceNameText.Text = string.IsNullOrWhiteSpace(settings.DeviceName) ? Environment.MachineName : settings.DeviceName;
+        CfgClassroomText.Text = string.IsNullOrWhiteSpace(settings.Classroom) ? "未分配" : settings.Classroom;
+
+        CfgExitProtectText.Text = !settings.HasServerConfig
+            ? "未启用（尚未填写设备码）"
+            : settings.Bound
+                ? (settings.RequireOtpOnExit ? "开启（需教师授权）" : "关闭")
+                : "待首次连接后生效";
+
+        CfgProxyPortText.Text = settings.ProxyPort.ToString();
+        CfgHeartbeatText.Text = $"{settings.HeartbeatSeconds} 秒";
+
+        CfgAppPolicyText.Text = settings.AppPolicy.Mode switch
+        {
+            FilterMode.Blacklist => "黑名单模式",
+            FilterMode.Whitelist => "白名单模式",
+            _ => "关闭",
+        };
+        CfgWebPolicyText.Text = settings.NetworkPolicy.Mode switch
+        {
+            FilterMode.Blacklist => "黑名单模式",
+            FilterMode.Whitelist => "白名单模式",
+            _ => "关闭",
+        };
+
+        // 明确告知这份配置的新鲜度：过期也仍在使用（断网时不能让管控失效）。
+        CfgSourceText.Text = "配置来源：" + config.StatusText.Replace("设备配置：", "");
+    }
+
+    private void RefreshConfig_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_runtime.Client.IsConnected)
+        {
+            MessageBox.Show(this, "当前未连接服务器，无法获取最新配置。本机会继续使用已缓存的配置。",
+                "未连接", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        _ = _runtime.RequestDeviceConfigAsync();
+        MessageBox.Show(this, "已向服务器请求最新配置，稍候会自动刷新显示。",
+            "正在获取", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void LoadPolicyIntoUi()
@@ -529,13 +571,7 @@ public partial class MainWindow : Window
         var settings = _runtime.Settings.Settings;
         var wasConnected = _runtime.Client.IsConnected;
 
-        if (!int.TryParse(ProxyPortBox.Text.Trim(), out var port) || port is < 1024 or > 65535)
-        {
-            MessageBox.Show(this, "代理端口必须在 1024–65535 之间。", "配置无效", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        // 服务器地址固定内置（代码常量），界面与配置文件都不含它，避免暴露服务器名称。
+        // 设备码仍需本地填写（首次接入凭据）；其余配置由服务器下发，此处不改。
         var token = TokenBox.Password.Trim();
         if (token.Length == 0)
         {
@@ -545,39 +581,28 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 只有「设备当前在线」时才把关闭保护开关、更换设备码视为敏感变更并要求授权。
-        // 未连接（含首次装机、离线）时，配置一律免密码，避免装好就被锁死。
-        var wantRequireOtpOnExit = RequireOtpOnExitCheckBox.IsChecked == true;
-        var exitZoneChanged = _runtime.Client.IsConnected && wantRequireOtpOnExit && (
-            wantRequireOtpOnExit != _runtime.Settings.Settings.RequireOtpOnExit ||
-            !string.Equals(token, _runtime.Settings.Settings.Token, StringComparison.Ordinal));
-        if (exitZoneChanged && !EnsureOtpAuthorized("policy.save", "修改退出保护或设备码"))
+        // 设备在线时更换设备码属于敏感变更，需要教师授权，防止学生借此掉线。
+        var deviceCodeChanged = !string.Equals(token, settings.Token, StringComparison.Ordinal);
+        if (wasConnected && deviceCodeChanged && settings.RequireOtpOnExit &&
+            !EnsureOtpAuthorized("policy.save", "更换设备码"))
             return;
 
-        settings.DeviceName = string.IsNullOrWhiteSpace(DeviceNameBox.Text) ? Environment.MachineName : DeviceNameBox.Text.Trim();
-        settings.Classroom = ClassroomBox.Text.Trim();
-        settings.ProxyPort = port;
-
         // 换了设备码，绑定关系随之失效：重新连上之前退出不再要求授权。
-        var serverConfigChanged = !string.Equals(token, settings.Token, StringComparison.Ordinal);
-        if (serverConfigChanged)
+        if (deviceCodeChanged)
             settings.Bound = false;
 
         settings.Token = token;
+        // 这两项是本机网络接管开关，属于设备本地行为，不由服务器下发。
         settings.VirtualAdapter.Enabled = VirtualAdapterCheckBox.IsChecked == true;
         settings.VirtualAdapter.TakeOverSystemDns = TakeOverDnsCheckBox.IsChecked == true;
         settings.TakeOverSystemProxy = SystemProxyCheckBox.IsChecked == true;
-        settings.RequireOtpOnExit = wantRequireOtpOnExit;
         _runtime.Settings.Save();
 
-        var wantStartup = StartupCheckBox.IsChecked == true;
-        if (wantStartup != StartupService.IsEnabled && !StartupService.SetEnabled(wantStartup))
-            MessageBox.Show(this, "开机自启设置失败，可能是注册表权限不足。", "设置未生效", MessageBoxButton.OK, MessageBoxImage.Warning);
-
         // 设备码变更后重连由连接按钮负责；地址固定内置，不存在"换服务器"的情况。
-        if (wasConnected && serverConfigChanged)
+        if (wasConnected && deviceCodeChanged)
             _ = _runtime.Client.StopAsync("设备码变更");
 
+        LoadConfigDisplay();
         DeviceNameText.Text = settings.DeviceName;
         DeviceClassText.Text = string.IsNullOrWhiteSpace(settings.Classroom) ? "尚未配置教室" : settings.Classroom;
         MessageBox.Show(this, "设置已保存。设备码变更后请点「连接服务器」重新接入。", "保存成功", MessageBoxButton.OK, MessageBoxImage.Information);
