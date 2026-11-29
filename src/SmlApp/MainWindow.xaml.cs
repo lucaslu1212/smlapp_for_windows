@@ -27,7 +27,6 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private bool _loadingSettings;
     private string _currentPage = "chat";
-    private string _originalProxyUrl = string.Empty;
 
     public MainWindow(AppRuntime runtime, bool startupLaunch = false)
     {
@@ -176,15 +175,14 @@ public partial class MainWindow : Window
             DeviceNameBox.Text = settings.DeviceName;
             ClassroomBox.Text = settings.Classroom;
             ProxyPortBox.Text = settings.ProxyPort.ToString();
-            ServerUrlBox.Text = settings.ServerUrl;
-            _originalProxyUrl = settings.ServerUrl;
+            // 服务器地址不再出现在界面，也不存在配置文件里（见 ClientSettings.ServerUrl）。
             TokenBox.Password = settings.Token;
             DeviceNameText.Text = string.IsNullOrWhiteSpace(settings.DeviceName) ? Environment.MachineName : settings.DeviceName;
             DeviceClassText.Text = string.IsNullOrWhiteSpace(settings.Classroom) ? "尚未配置教室" : settings.Classroom;
             StartupCheckBox.IsChecked = StartupService.IsEnabled;
             RequireOtpOnExitCheckBox.IsChecked = settings.RequireOtpOnExit;
             RequireOtpOnExitCheckBox.ToolTip = !settings.HasServerConfig
-                ? "尚未配置服务器地址与设备码，保护暂不生效"
+                ? "尚未填写设备码，保护暂不生效"
                 : settings.Bound
                     ? "已绑定：退出需要一次性密码或教师在线批准"
                     : "尚未绑定：退出暂不需要授权，首次连接成功后自动生效";
@@ -530,7 +528,6 @@ public partial class MainWindow : Window
     {
         var settings = _runtime.Settings.Settings;
         var wasConnected = _runtime.Client.IsConnected;
-        var newUrl = ServerUrlBox.Text.Trim();
 
         if (!int.TryParse(ProxyPortBox.Text.Trim(), out var port) || port is < 1024 or > 65535)
         {
@@ -538,35 +535,35 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!Uri.TryCreate(newUrl, UriKind.Absolute, out var serverUri) || serverUri.Scheme is not "ws" and not "wss")
+        // 服务器地址固定内置（代码常量），界面与配置文件都不含它，避免暴露服务器名称。
+        var token = TokenBox.Password.Trim();
+        if (token.Length == 0)
         {
-            MessageBox.Show(this, "服务器地址必须是完整的 ws:// 或 wss:// 地址。生产环境建议使用 wss://。", "配置无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "请填写设备码。设备码由管理员在后台「设备」页生成。",
+                "请填写设备码", MessageBoxButton.OK, MessageBoxImage.Warning);
+            TokenBox.Focus();
             return;
         }
 
-        // 只有「设备当前在线」时才把关闭保护开关、改动服务器地址/令牌视为敏感变更并要求授权。
-        // 未连接（含首次装机、离线、换服务器前）时，配置一律免密码，避免装好就被锁死。
+        // 只有「设备当前在线」时才把关闭保护开关、更换设备码视为敏感变更并要求授权。
+        // 未连接（含首次装机、离线）时，配置一律免密码，避免装好就被锁死。
         var wantRequireOtpOnExit = RequireOtpOnExitCheckBox.IsChecked == true;
         var exitZoneChanged = _runtime.Client.IsConnected && wantRequireOtpOnExit && (
             wantRequireOtpOnExit != _runtime.Settings.Settings.RequireOtpOnExit ||
-            !newUrl.Equals(_runtime.Settings.Settings.ServerUrl, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(TokenBox.Password, _runtime.Settings.Settings.Token, StringComparison.Ordinal));
-        if (exitZoneChanged && !EnsureOtpAuthorized("policy.save", "修改退出保护或服务器连接配置"))
+            !string.Equals(token, _runtime.Settings.Settings.Token, StringComparison.Ordinal));
+        if (exitZoneChanged && !EnsureOtpAuthorized("policy.save", "修改退出保护或设备码"))
             return;
 
         settings.DeviceName = string.IsNullOrWhiteSpace(DeviceNameBox.Text) ? Environment.MachineName : DeviceNameBox.Text.Trim();
         settings.Classroom = ClassroomBox.Text.Trim();
         settings.ProxyPort = port;
 
-        // 换了服务器地址或令牌，绑定关系随之失效：重新连上之前退出不再要求授权。
-        var serverConfigChanged =
-            !newUrl.Equals(settings.ServerUrl, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(TokenBox.Password, settings.Token, StringComparison.Ordinal);
+        // 换了设备码，绑定关系随之失效：重新连上之前退出不再要求授权。
+        var serverConfigChanged = !string.Equals(token, settings.Token, StringComparison.Ordinal);
         if (serverConfigChanged)
             settings.Bound = false;
 
-        settings.ServerUrl = newUrl;
-        settings.Token = TokenBox.Password;
+        settings.Token = token;
         settings.VirtualAdapter.Enabled = VirtualAdapterCheckBox.IsChecked == true;
         settings.VirtualAdapter.TakeOverSystemDns = TakeOverDnsCheckBox.IsChecked == true;
         settings.TakeOverSystemProxy = SystemProxyCheckBox.IsChecked == true;
@@ -577,13 +574,13 @@ public partial class MainWindow : Window
         if (wantStartup != StartupService.IsEnabled && !StartupService.SetEnabled(wantStartup))
             MessageBox.Show(this, "开机自启设置失败，可能是注册表权限不足。", "设置未生效", MessageBoxButton.OK, MessageBoxImage.Warning);
 
-        if (wasConnected && !newUrl.Equals(_originalProxyUrl, StringComparison.OrdinalIgnoreCase))
-            _ = _runtime.Client.StopAsync("服务器配置变更");
+        // 设备码变更后重连由连接按钮负责；地址固定内置，不存在"换服务器"的情况。
+        if (wasConnected && serverConfigChanged)
+            _ = _runtime.Client.StopAsync("设备码变更");
 
-        _originalProxyUrl = newUrl;
         DeviceNameText.Text = settings.DeviceName;
         DeviceClassText.Text = string.IsNullOrWhiteSpace(settings.Classroom) ? "尚未配置教室" : settings.Classroom;
-        MessageBox.Show(this, "设置已保存。服务器连接配置有变更时，请重新连接。", "保存成功", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(this, "设置已保存。设备码变更后请点「连接服务器」重新接入。", "保存成功", MessageBoxButton.OK, MessageBoxImage.Information);
         UpdateDiagnostics();
     }
 

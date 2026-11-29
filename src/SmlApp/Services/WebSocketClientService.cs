@@ -56,7 +56,7 @@ public sealed class WebSocketClientService : IAsyncDisposable
 
         if (!_settings.Settings.HasServerConfig)
         {
-            SetState("未配置", "填入服务器地址和设备令牌后，可连接服务器与教师小程序。");
+            SetState("未配置", "填入设备码后即可连接服务器与教师端。");
             return;
         }
 
@@ -174,7 +174,9 @@ public sealed class WebSocketClientService : IAsyncDisposable
                 Volatile.Write(ref _connected, 1);
                 attempt = 0;
                 SetState("已连接", "");
-                _log.Info("connection", "WebSocket 已连接: " + uri);
+                // 不写完整地址：日志会落盘、也会显示在界面的日志面板里，
+                // 记录服务器域名等于把服务器名称暴露给使用者。只记方案与端口即可定位问题。
+                _log.Info("connection", $"WebSocket 已连接（{uri.Scheme}，端口 {uri.Port}）");
 
                 // 鉴权通过即表示服务端已完成绑定（未绑定设备不接受连接）。
                 // 绑定标记落盘后，退出保护才生效；在此之前允许免授权退出。
@@ -207,7 +209,9 @@ public sealed class WebSocketClientService : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                _log.Warn("connection", "连接中断: " + ex.Message);
+                // 异常消息里常带完整 URI（如 wss://host/path），脱敏后再写日志，
+                // 避免把服务器名称留在本地日志与界面日志面板里。
+                _log.Warn("connection", "连接中断: " + Redact(ex.Message));
             }
             finally
             {
@@ -326,6 +330,22 @@ public sealed class WebSocketClientService : IAsyncDisposable
 
     private static string GetVersion() =>
         typeof(WebSocketClientService).Assembly.GetName().Version?.ToString() ?? "1.0.0";
+
+    /// <summary>
+    /// 把文本里的 ws/wss 地址脱敏成方案名，避免服务器名称出现在日志与界面里。
+    /// 例：wss://www.example.com/smlws → wss://
+    /// </summary>
+    internal static string Redact(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+
+        // hxxp 写法避免正则自身被误伤；只匹配 ws / wss / http / https 四种方案。
+        return System.Text.RegularExpressions.Regex.Replace(
+            text,
+            @"(?<scheme>wss|ws|https|http)://[^\s""'<>]*",
+            "${scheme}://",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
 
     private static bool IsLoopbackHost(string host)
         => host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip);

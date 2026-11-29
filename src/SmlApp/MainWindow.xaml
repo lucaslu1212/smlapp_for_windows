@@ -1,4 +1,4 @@
-﻿<Window x:Class="SmlApp.MainWindow"
+<Window x:Class="SmlApp.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -591,9 +591,9 @@
 
                         <Border Background="#FFFFFF" BorderBrush="#ECEEEF" BorderThickness="1" CornerRadius="12" Padding="20" Margin="0,0,0,16">
                             <StackPanel>
-                                <TextBlock Text="服务器连接" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
-                                <TextBlock Text="生产环境使用 wss:// 加密连接。令牌保存在本机配置文件，请勿分享。"
-                                           FontSize="11" Foreground="#90969B" Margin="0,0,0,11" />
+                                <TextBlock Text="设备接入" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+                                <TextBlock Text="填入设备码即可接入。设备码由管理员在网站后台「设备」页生成，一台设备一个，请勿分享。"
+                                           FontSize="11" Foreground="#90969B" Margin="0,0,0,11" TextWrapping="Wrap" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="120" />
@@ -601,12 +601,12 @@
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="44" />
-                                        <RowDefinition Height="44" />
                                     </Grid.RowDefinitions>
-                                    <TextBlock Text="WebSocket 地址" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
-                                    <TextBox x:Name="ServerUrlBox" Grid.Column="1" Margin="0,4" />
-                                    <TextBlock Grid.Row="1" Text="设备接入令牌" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
-                                    <PasswordBox x:Name="TokenBox" Grid.Row="1" Grid.Column="1" Margin="0,4" Padding="10,8" />
+                                    <!-- 只暴露设备码：服务器地址固定内置，不在界面显示，避免暴露服务器名称。
+                                         地址仍保存在配置文件里，由程序内部使用。 -->
+                                    <TextBlock Text="设备码" VerticalAlignment="Center" Foreground="#656B70" FontSize="12" />
+                                    <PasswordBox x:Name="TokenBox" Grid.Column="1" Margin="0,4" Padding="10,8"
+                                                 ToolTip="粘贴后台生成的设备码，形如 SML-7K3M-9QX2-4BHT" />
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
                                     <Button Content="保存设置" Style="{StaticResource OutlineButtonStyle}" Margin="0,0,8,0" Click="SaveSettings_Click" />

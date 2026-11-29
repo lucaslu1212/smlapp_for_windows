@@ -16,11 +16,23 @@ public sealed class ClientSettings
     public string Classroom { get; set; } = string.Empty;
 
     // ---- 服务器 ----
-    /// <summary>生产环境必须用 wss://；此处为部署域名，客户端不会在保存前主动测试连通性。</summary>
-    [JsonPropertyName("serverUrl")]
-    public string ServerUrl { get; set; } = "wss://www.jusgame.top/smlws";
+    /// <summary>
+    /// 服务器地址：**只在代码里内置，不写入配置文件**。
+    ///
+    /// 这样 data/config.json 里不含服务器名称，即使有人翻看配置文件也看不到域名。
+    /// 代价：换服务器必须发新版本；老配置里遗留的 serverUrl 字段会被忽略（不再反序列化）。
+    /// </summary>
+    public const string DefaultServerUrl = "wss://www.jusgame.top/smlws";
 
-    /// <summary>接入令牌，由服务器分配。为空时不会建立连接。</summary>
+    /// <summary>服务器地址（固定取内置值，不再从配置文件读写）。</summary>
+    [JsonIgnore]
+    public string ServerUrl
+    {
+        get => DefaultServerUrl;
+        set { /* 忽略外部赋值：地址由代码固定 */ }
+    }
+
+    /// <summary>接入令牌（设备码），由服务器分配。为空时不会建立连接。</summary>
     [JsonPropertyName("token")]
     public string Token { get; set; } = string.Empty;
 
