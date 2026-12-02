@@ -280,7 +280,7 @@ windows/dist/SmlApp-Setup.exe
 | 数据目录 | 安装版：`<安装目录>\data`；开发机沿用 `D:\smlapp\windows\data`；可用 `SMLAPP_DATA` 覆盖 |
 | Wintun | DNS 轻量模式需要 `wintun.dll`（exe 同目录）；TUN 模式由 mihomo 自带 |
 | mihomo 内核 | 安装包已内置 `core/mihomo.exe`；手工部署时见 `core/README.txt` |
-| 服务器 | 默认 `wss://www.jusgame.top/smlws`，可在设置页修改 |
+| 服务器 | 默认 `wss://www.jusgame.top/smlapp/ws`（内置，不可修改） |
 
 数据目录内容：
 
@@ -368,7 +368,7 @@ data/
 1. 双击 `dist/SmlApp-Setup.exe`（需要管理员权限）。
 2. 选择安装目录（默认 `D:\SmlApp`），按需取消「开机自启」「桌面快捷方式」。
 3. 安装完成后程序自动启动。默认显示主窗口；把 `data/config.json` 的 `minimizeToTray` 设为 `true` 后，`--startup` 启动会直接进托盘，双击托盘图标打开界面。
-4. 设置页确认服务器地址（默认 `wss://www.jusgame.top/smlws`）与设备令牌 → 保存 → 连接。
+4. 设置页填入设备码（服务器地址已内置为 `wss://www.jusgame.top/smlapp/ws`）→ 保存 → 连接。
 5. 管控页配置程序名单、域名/IP 名单 → 保存并应用（会要求一次性密码）。
 6. 需要管控整机：勾选「启用 TUN 代理」并保存 → 点「启动 TUN」。安装包已内置 `core/mihomo.exe`。
 7. AI 判定：勾选启用 → 确认 Base URL / Key / 模型（默认已填 NVIDIA）→ 点「测试判定」→ 按需打开「真正拦截」。

@@ -19,10 +19,12 @@ public sealed class ClientSettings
     /// <summary>
     /// 服务器地址：**只在代码里内置，不写入配置文件**。
     ///
-    /// 这样 data/config.json 里不含服务器名称，即使有人翻看配置文件也看不到域名。
-    /// 代价：换服务器必须发新版本；老配置里遗留的 serverUrl 字段会被忽略（不再反序列化）。
+    /// WebSocket 与 HTTP 已合并到同一端口、同一前缀下：
+    /// 设备连 wss://www.jusgame.top/smlapp/ws，教师端走 https://www.jusgame.top/smlapp。
+    /// 这样 nginx 只需要一条 location /smlapp/ 就能同时服务网页与设备长连接，
+    /// 少一条规则、少一个被校园网关拦截的入口。
     /// </summary>
-    public const string DefaultServerUrl = "wss://www.jusgame.top/smlws";
+    public const string DefaultServerUrl = "wss://www.jusgame.top/smlapp/ws";
 
     /// <summary>服务器地址（固定取内置值，不再从配置文件读写）。</summary>
     [JsonIgnore]

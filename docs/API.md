@@ -24,7 +24,7 @@ Windows 端只做两件事：**主动连接服务器**、**执行服务器下发
 ### 2.1 地址
 
 ```
-wss://www.jusgame.top/smlws
+wss://www.jusgame.top/smlapp/ws
 ```
 
 - 生产环境必须使用 `wss://`。`ws://` 仅允许在 `localhost` 联调时使用，客户端会对非回环的 `ws://` 输出告警。

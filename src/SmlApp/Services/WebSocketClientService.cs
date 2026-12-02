@@ -333,7 +333,7 @@ public sealed class WebSocketClientService : IAsyncDisposable
 
     /// <summary>
     /// 把文本里的 ws/wss 地址脱敏成方案名，避免服务器名称出现在日志与界面里。
-    /// 例：wss://www.example.com/smlws → wss://
+    /// 例：wss://www.example.com/smlapp/ws → wss://
     /// </summary>
     internal static string Redact(string? text)
     {
